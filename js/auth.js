@@ -4,10 +4,12 @@ import {
   appState,
   closeModal,
   escapeHtml,
+  getInitials,
   isAuthorityRole,
   isSheetWebhookConfigured,
   isSupabaseConfigured,
   loadBatchesCache,
+  sanitizeAvatarUrl,
   setLoading,
   showToast,
   supabase
@@ -250,14 +252,17 @@ async function handleOnboardingSubmit(event) {
 /* ==================== APPROVED APP SHELL & NAVIGATION ==================== */
 
 function renderHeaderActions() {
-  const container = document.getElementById('header-actions');
-  if (!container || !appState.profile) return;
+  const leftContainer = document.getElementById('header-left');
+  const rightContainer = document.getElementById('header-actions');
+  if (!leftContainer || !rightContainer || !appState.profile) return;
 
   if (isAuthorityRole(appState.profile.role)) {
-    container.innerHTML = `
+    leftContainer.innerHTML = `
       <button id="btn-header-create" class="header-icon-btn" type="button" title="Create Post, Story, or Reel" aria-label="Create Content">
         <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
       </button>
+    `;
+    rightContainer.innerHTML = `
       <button id="btn-header-admin" class="header-icon-btn" type="button" title="Approvals & Directory" aria-label="Approvals and Directory">
         <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
         <span id="admin-pending-dot" class="badge-dot hidden"></span>
@@ -267,12 +272,32 @@ function renderHeaderActions() {
     document.getElementById('btn-header-create').addEventListener('click', () => openCreateModal('post'));
     document.getElementById('btn-header-admin').addEventListener('click', () => openAdminModal());
   } else {
-    container.innerHTML = `
+    leftContainer.innerHTML = `<div class="header-spacer" aria-hidden="true"></div>`;
+    rightContainer.innerHTML = `
       <div class="k-logo-badge" title="Kakshagram Verified Student">
         <div class="k-logo-badge-inner">K</div>
       </div>
     `;
   }
+}
+
+export function renderBottomNavAvatar() {
+  const avatarSlot = document.getElementById('nav-profile-avatar');
+  if (!avatarSlot) return;
+
+  const avatarUrl = sanitizeAvatarUrl(appState.profile?.avatar_url);
+  if (avatarUrl) {
+    avatarSlot.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="Profile" />`;
+    return;
+  }
+
+  const fullName = appState.profile?.full_name;
+  if (fullName) {
+    avatarSlot.textContent = getInitials(fullName);
+    return;
+  }
+
+  avatarSlot.innerHTML = `<svg viewBox="0 0 24 24" class="nav-icon"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6"/></svg>`;
 }
 
 export async function switchTab(tabName) {
@@ -301,6 +326,7 @@ export async function switchTab(tabName) {
 async function enterApprovedApp() {
   showView('view-app');
   renderHeaderActions();
+  renderBottomNavAvatar();
   await switchTab('home');
   await refreshPendingApprovalBadge();
 }

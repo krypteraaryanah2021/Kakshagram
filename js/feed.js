@@ -6,6 +6,7 @@ import {
   getInitials,
   isAuthorityRole,
   openModal,
+  sanitizeAvatarUrl,
   sanitizeExternalUrl,
   setLoading,
   showToast,
@@ -36,26 +37,54 @@ function renderStoriesBar() {
   const bar = document.getElementById('stories-bar');
   if (!bar) return;
 
-  if (!cachedStories.length) {
+  const canPostStory = isAuthorityRole(appState.profile?.role);
+  const myAvatarUrl = sanitizeAvatarUrl(appState.profile?.avatar_url);
+  const myInitials = getInitials(appState.profile?.full_name || 'Add');
+
+  const addStoryHtml = canPostStory
+    ? `
+      <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Add 24h Story">
+        <div class="story-ring story-ring-add">
+          <div class="story-avatar">
+            ${myAvatarUrl ? `<img src="${escapeHtml(myAvatarUrl)}" alt="Your avatar" />` : escapeHtml(myInitials)}
+          </div>
+          <span class="story-add-badge" aria-hidden="true">+</span>
+        </div>
+        <span class="story-label">Add Story</span>
+      </button>
+    `
+    : '';
+
+  if (!cachedStories.length && !canPostStory) {
     bar.innerHTML = `<div class="stories-empty">No active 24h stories right now.</div>`;
     return;
   }
 
-  bar.innerHTML = cachedStories
+  const storiesHtml = cachedStories
     .map((story, idx) => {
       const authorName = story.profiles?.full_name || 'Authority';
       const batchCode = story.batches?.batch_code || 'ALL';
       const initials = getInitials(authorName);
+      const avatarUrl = sanitizeAvatarUrl(story.profiles?.avatar_url);
+
       return `
         <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View story by ${escapeHtml(authorName)}">
           <div class="story-ring">
-            <div class="story-avatar">${escapeHtml(initials)}</div>
+            <div class="story-avatar">
+              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorName)}" />` : escapeHtml(initials)}
+            </div>
           </div>
           <span class="story-label">${escapeHtml(batchCode)} · ${escapeHtml(authorName.split(' ')[0])}</span>
         </button>
       `;
     })
     .join('');
+
+  bar.innerHTML = addStoryHtml + storiesHtml;
+
+  document.getElementById('btn-add-story-ring')?.addEventListener('click', () => {
+    openCreateModal('story');
+  });
 
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -128,6 +157,7 @@ function renderActiveStorySlide() {
 function renderPostCardHtml(post) {
   const authorName = post.profiles?.full_name || 'Class Authority';
   const authorRole = post.profiles?.role || 'CR';
+  const authorAvatar = sanitizeAvatarUrl(post.profiles?.avatar_url);
   const batchCode = post.batches?.batch_code || 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
   const editable = canManageItem(post.author_id);
@@ -136,7 +166,9 @@ function renderPostCardHtml(post) {
     <article class="post-card" data-post-id="${post.id}">
       <div class="post-header">
         <div class="post-author-wrap">
-          <div class="avatar-circle">${escapeHtml(getInitials(authorName))}</div>
+          <div class="avatar-circle">
+            ${authorAvatar ? `<img src="${escapeHtml(authorAvatar)}" alt="${escapeHtml(authorName)}" />` : escapeHtml(getInitials(authorName))}
+          </div>
           <div class="post-author-meta">
             <div class="post-author-line">
               <span class="author-name">${escapeHtml(authorName)}</span>
@@ -225,13 +257,13 @@ export async function loadHomeFeed() {
     const [storiesRes, postsRes] = await Promise.all([
       supabase
         .from('posts')
-        .select('*, profiles(full_name, role), batches(batch_code)')
+        .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
         .eq('is_story', true)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: false }),
       supabase
         .from('posts')
-        .select('*, profiles(full_name, role), batches(batch_code)')
+        .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
         .eq('is_story', false)
         .order('created_at', { ascending: false })
         .limit(60)
@@ -247,12 +279,24 @@ export async function loadHomeFeed() {
 
     if (!feedList) return;
     if (!cachedPosts.length) {
+      const canCreateNotice = isAuthorityRole(appState.profile?.role);
       feedList.innerHTML = `
         <div class="empty-state">
+          <div class="empty-state-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10l6 6v8a2 2 0 01-2 2z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M15 4v6h6M8 13h8M8 17h5"/></svg>
+          </div>
           <div class="empty-state-title">No notices yet</div>
-          <p>Notices, deadlines, and Drive resources posted by your CR, ACR, or BR will appear here.</p>
+          <p>Class updates, deadlines, and Drive links will appear here.</p>
+          ${
+            canCreateNotice
+              ? `<button id="btn-empty-create-notice" type="button" class="btn btn-primary btn-sm" style="margin-top: 6px;">Create first notice</button>`
+              : ''
+          }
         </div>
       `;
+      document.getElementById('btn-empty-create-notice')?.addEventListener('click', () => {
+        openCreateModal('post');
+      });
       return;
     }
 

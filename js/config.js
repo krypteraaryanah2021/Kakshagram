@@ -91,6 +91,18 @@ export function sanitizeExternalUrl(url) {
   return '';
 }
 
+export function sanitizeAvatarUrl(url) {
+  if (!url) return '';
+  const trimmed = String(url).trim();
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
 export function getInitials(name) {
   if (!name) return 'K';
   const parts = String(name).trim().split(/\s+/);

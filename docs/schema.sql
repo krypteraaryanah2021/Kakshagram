@@ -38,8 +38,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   role VARCHAR(10) NOT NULL DEFAULT 'student'
     CONSTRAINT chk_profile_role CHECK (role IN ('student', 'BR', 'ACR', 'CR')),
   is_approved BOOLEAN NOT NULL DEFAULT FALSE,
+  avatar_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Safe migration if profiles table already exists
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
 -- 1.3 Posts & Stories (Notices, Deadlines, Drive Links, 24h Stories)
 CREATE TABLE IF NOT EXISTS public.posts (
@@ -234,6 +238,55 @@ CREATE POLICY "profiles_update_cr_only"
   TO authenticated
   USING (public.get_my_role() = 'CR')
   WITH CHECK (public.get_my_role() = 'CR');
+
+DROP POLICY IF EXISTS "profiles_update_own_avatar" ON public.profiles;
+CREATE POLICY "profiles_update_own_avatar"
+  ON public.profiles
+  FOR UPDATE
+  TO authenticated
+  USING (
+    auth.uid() = id
+    AND public.is_approved_user()
+  )
+  WITH CHECK (
+    auth.uid() = id
+    AND public.is_approved_user()
+  );
+
+-- Prevent non-CR users from modifying protected profile fields during self-update
+CREATE OR REPLACE FUNCTION public.protect_profile_fields()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+BEGIN
+  -- Allow Supabase SQL Editor / service role (auth.uid() IS NULL) and CR
+  IF auth.uid() IS NULL OR public.get_my_role() = 'CR' THEN
+    RETURN NEW;
+  END IF;
+
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.email IS DISTINCT FROM OLD.email
+     OR NEW.full_name IS DISTINCT FROM OLD.full_name
+     OR NEW.prn IS DISTINCT FROM OLD.prn
+     OR NEW.roll_no IS DISTINCT FROM OLD.roll_no
+     OR NEW.batch_id IS DISTINCT FROM OLD.batch_id
+     OR NEW.mobile IS DISTINCT FROM OLD.mobile
+     OR NEW.role IS DISTINCT FROM OLD.role
+     OR NEW.is_approved IS DISTINCT FROM OLD.is_approved THEN
+    RAISE EXCEPTION 'Only CR can modify protected profile fields; students may only update avatar_url.';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_protect_profile_fields ON public.profiles;
+CREATE TRIGGER trg_protect_profile_fields
+  BEFORE UPDATE ON public.profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION public.protect_profile_fields();
 
 DROP POLICY IF EXISTS "profiles_delete_cr_only" ON public.profiles;
 CREATE POLICY "profiles_delete_cr_only"

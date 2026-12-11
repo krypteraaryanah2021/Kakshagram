@@ -4,11 +4,12 @@ import {
   formatTimeAgo,
   getInitials,
   isAuthorityRole,
+  sanitizeAvatarUrl,
   setLoading,
   showToast,
   supabase
 } from './config.js';
-import { handleLogout } from './auth.js';
+import { handleLogout, renderBottomNavAvatar } from './auth.js';
 import { openTimetableModal } from './admin.js';
 
 let authorityTaskFilter = 'all';
@@ -246,17 +247,88 @@ async function handleTaskSubmit(event) {
 
 /* ==================== PROFILE & TIMETABLE ==================== */
 
+async function resizeAndCropAvatarToJpegDataUrl(file) {
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Could not read the selected image.'));
+      el.src = objectUrl;
+    });
+
+    const size = 150;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable.');
+
+    const srcMin = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    const sx = ((img.naturalWidth || img.width) - srcMin) / 2;
+    const sy = ((img.naturalHeight || img.height) - srcMin) / 2;
+
+    ctx.drawImage(img, sx, sy, srcMin, srcMin, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.75);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function handleAvatarFileChange(event) {
+  const file = event.target?.files?.[0];
+  if (!file || !supabase || !appState.profile) return;
+
+  if (!file.type.startsWith('image/')) {
+    showToast('Please select a valid image file.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const dataUrl = await resizeAndCropAvatarToJpegDataUrl(file);
+
+    const { error } = await supabase
+      .from('profiles')
+      .update({ avatar_url: dataUrl })
+      .eq('id', appState.profile.id);
+
+    if (error) throw error;
+
+    appState.profile.avatar_url = dataUrl;
+    renderProfileCard();
+    renderBottomNavAvatar();
+    showToast('Profile photo updated!', 'success');
+  } catch (err) {
+    showToast(err.message || 'Could not update profile photo.', 'error');
+  } finally {
+    event.target.value = '';
+    setLoading(false);
+  }
+}
+
 function renderProfileCard() {
   const container = document.getElementById('profile-card');
   const profile = appState.profile;
   if (!container || !profile) return;
 
   const batchCode = profile.batches?.batch_code || appState.batchesById[profile.batch_id] || '—';
+  const avatarUrl = sanitizeAvatarUrl(profile.avatar_url);
 
   container.innerHTML = `
     <div class="profile-top">
-      <div class="profile-avatar-lg">
-        <div class="profile-avatar-lg-inner">${escapeHtml(getInitials(profile.full_name))}</div>
+      <div class="profile-avatar-col">
+        <div class="profile-avatar-lg">
+          <div class="profile-avatar-lg-inner">
+            ${
+              avatarUrl
+                ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(profile.full_name)}" />`
+                : escapeHtml(getInitials(profile.full_name))
+            }
+          </div>
+        </div>
+        <button id="btn-change-photo" type="button" class="btn-change-photo">Change Photo</button>
+        <input id="profile-avatar-input" type="file" accept="image/*" class="hidden" />
       </div>
       <div>
         <div class="post-author-line">
@@ -289,6 +361,11 @@ function renderProfileCard() {
     <button id="btn-profile-logout" type="button" class="btn btn-secondary btn-full">Logout</button>
   `;
 
+  const fileInput = document.getElementById('profile-avatar-input');
+  document.getElementById('btn-change-photo')?.addEventListener('click', () => {
+    fileInput?.click();
+  });
+  fileInput?.addEventListener('change', handleAvatarFileChange);
   document.getElementById('btn-profile-logout')?.addEventListener('click', handleLogout);
 }
 
