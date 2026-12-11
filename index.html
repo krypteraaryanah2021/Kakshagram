@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Kakshagram — Mobile-first class network, notices, reels, problem box, and timetable for VIT Batches B1, B2, and B3." />
+
+  <title>Kakshagram</title>
+
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./assets/icon.svg" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+
+    <!-- ==================== 1. LOGIN VIEW ==================== -->
+    <section id="view-login" class="auth-view hidden" aria-label="Sign In">
+      <div class="auth-card">
+        <div class="brand-emblem">
+          <img src="./assets/icon.svg" alt="Kakshagram" class="brand-icon" />
+        </div>
+        <h1 class="brand-wordmark brand-wordmark-lg">Kakshagram</h1>
+        <p class="auth-subtitle">Class feed, Drive resources, Reels &amp; timetable for VIT Batches B1, B2 &amp; B3.</p>
+
+        <div id="config-warning" class="alert-banner hidden" role="alert">
+          <strong>Setup Required:</strong> Update <code>js/config.js</code> with your Supabase Project URL and Anon Key.
+        </div>
+
+        <button id="btn-google-login" class="btn btn-primary btn-full btn-google" type="button">
+          <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+          </svg>
+          <span>Sign in with Google (@vit.edu only)</span>
+        </button>
+
+        <p class="auth-footnote">Only verified <code>@vit.edu</code> student accounts are permitted.</p>
+      </div>
+    </section>
+
+    <!-- ==================== 2. ONBOARDING VIEW ==================== -->
+    <section id="view-onboarding" class="auth-view hidden" aria-label="Student Onboarding">
+      <div class="auth-card auth-card-form">
+        <div class="onboarding-header">
+          <span class="pill-badge pill-accent">First-Time Setup</span>
+          <h2 class="section-heading">Complete Your Class Profile</h2>
+          <p class="muted-text" id="onboarding-email-display">Signed in as student@vit.edu</p>
+        </div>
+
+        <form id="form-onboarding" class="stack-form">
+          <div class="form-group">
+            <label for="onboard-name">Full Name</label>
+            <input id="onboard-name" type="text" required minlength="2" maxlength="120" placeholder="e.g. Aarav Sharma" autocomplete="name" />
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="onboard-prn">PRN</label>
+              <input id="onboard-prn" type="text" required minlength="4" maxlength="32" placeholder="e.g. 12310456" />
+            </div>
+            <div class="form-group">
+              <label for="onboard-roll">Roll No</label>
+              <input id="onboard-roll" type="text" required minlength="1" maxlength="32" placeholder="e.g. 42" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="onboard-batch">Batch</label>
+              <select id="onboard-batch" required>
+                <option value="" disabled selected>Select Batch</option>
+                <option value="B1">B1</option>
+                <option value="B2">B2</option>
+                <option value="B3">B3</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="onboard-mobile">Mobile Number</label>
+              <input id="onboard-mobile" type="tel" required pattern="[0-9+\-\s]{10,15}" maxlength="20" placeholder="10-digit number" autocomplete="tel" />
+            </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-full">Submit for CR Approval</button>
+          <button type="button" id="btn-onboard-logout" class="btn btn-ghost btn-full">Sign Out</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ==================== 3. PENDING APPROVAL VIEW ==================== -->
+    <section id="view-pending" class="auth-view hidden" aria-label="Pending CR Approval">
+      <div class="auth-card">
+        <div class="pending-ring" aria-hidden="true">
+          <svg viewBox="0 0 24 24" class="pending-icon">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 6v6l4 2m6-2a10 10 0 11-20 0 10 10 0 0120 0z"/>
+          </svg>
+        </div>
+        <h2 class="section-heading">Pending CR Approval</h2>
+        <p class="auth-subtitle">Your profile is submitted and waiting for verification by the Class Representative (CR).</p>
+
+        <div id="pending-profile-summary" class="summary-box"></div>
+
+        <div class="stack-actions">
+          <button id="btn-refresh-approval" class="btn btn-primary btn-full" type="button">Refresh Status</button>
+          <button id="btn-pending-logout" class="btn btn-secondary btn-full" type="button">Logout</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== 4. MAIN 5-TAB APP VIEW ==================== -->
+    <div id="view-app" class="main-app hidden">
+
+      <!-- Top Header -->
+      <header class="top-header">
+        <div class="header-left">
+          <span class="brand-wordmark">Kakshagram</span>
+        </div>
+        <div id="header-actions" class="header-right"></div>
+      </header>
+
+      <!-- Tab Content Viewport -->
+      <main id="main-content" class="main-content">
+
+        <!-- TAB 1: HOME (Stories + Notices Feed) -->
+        <section id="tab-home" class="tab-panel active" aria-label="Home Feed">
+          <div class="stories-section">
+            <div id="stories-bar" class="stories-bar" role="list" aria-label="Class Stories"></div>
+          </div>
+          <div id="feed-list" class="feed-list" aria-live="polite"></div>
+        </section>
+
+        <!-- TAB 2: REELS (Vertical Scroll-Snap Shorts) -->
+        <section id="tab-reels" class="tab-panel" aria-label="Academic Reels">
+          <div id="reels-container" class="reels-container" aria-live="polite"></div>
+        </section>
+
+        <!-- TAB 3: INBOX (Problem Box) -->
+        <section id="tab-inbox" class="tab-panel" aria-label="Problem Box Inbox">
+          <div class="panel-pad">
+            <div class="panel-title-row">
+              <div>
+                <h2 class="panel-title">Problem Box</h2>
+                <p class="muted-text">Reach CR, ACR, or your Batch Rep directly.</p>
+              </div>
+              <button id="btn-refresh-inbox" class="icon-btn-sm" type="button" title="Refresh Inbox" aria-label="Refresh Inbox">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+              </button>
+            </div>
+
+            <!-- Authority Segmented Switcher (visible for CR/ACR/BR) -->
+            <div id="inbox-role-switcher" class="segmented-control hidden">
+              <button type="button" class="seg-btn active" data-inbox-mode="authority">Incoming Tasks</button>
+              <button type="button" class="seg-btn" data-inbox-mode="student">My Queries</button>
+            </div>
+
+            <!-- Authority Task Board -->
+            <div id="inbox-authority-section" class="hidden">
+              <div id="authority-status-chips" class="chip-row">
+                <button type="button" class="chip active" data-task-filter="all">All</button>
+                <button type="button" class="chip" data-task-filter="open">Open</button>
+                <button type="button" class="chip" data-task-filter="in_progress">In Progress</button>
+                <button type="button" class="chip" data-task-filter="resolved">Resolved</button>
+              </div>
+              <div id="authority-tasks-list" class="tasks-list"></div>
+            </div>
+
+            <!-- Student Query Composer + Tracker -->
+            <div id="inbox-student-section">
+              <form id="form-submit-task" class="card-box stack-form">
+                <div class="form-group">
+                  <label for="task-target-role">Send To Authority</label>
+                  <select id="task-target-role" required>
+                    <option value="CR">CR (Class Representative)</option>
+                    <option value="ACR">ACR (Assistant Class Rep)</option>
+                    <option value="BR">BR (My Batch Rep)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="task-problem-text">Describe your query or issue</label>
+                  <textarea id="task-problem-text" rows="3" required minlength="5" maxlength="1000" placeholder="e.g. Lab manual Drive link for DBMS Experiment 4 is inaccessible..."></textarea>
+                </div>
+                <button type="submit" class="btn btn-primary btn-full">Submit Query</button>
+              </form>
+
+              <h3 class="sub-heading">My Submitted Queries</h3>
+              <div id="student-tasks-list" class="tasks-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SEARCH (Live Search & Filter Chips) -->
+        <section id="tab-search" class="tab-panel" aria-label="Search Notices and Resources">
+          <div class="panel-pad">
+            <div class="search-input-wrap">
+              <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+                <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+              </svg>
+              <input id="search-query-input" type="search" placeholder="Search notices, subjects, Drive links..." autocomplete="off" />
+            </div>
+
+            <div class="filter-group">
+              <span class="filter-label">Batch</span>
+              <div id="search-batch-chips" class="chip-row">
+                <button type="button" class="chip active" data-batch-filter="ALL_FILTER">All Batches</button>
+                <button type="button" class="chip" data-batch-filter="B1">B1</button>
+                <button type="button" class="chip" data-batch-filter="B2">B2</button>
+                <button type="button" class="chip" data-batch-filter="B3">B3</button>
+              </div>
+            </div>
+
+            <div class="filter-group">
+              <span class="filter-label">Subject</span>
+              <div id="search-subject-chips" class="chip-row"></div>
+            </div>
+
+            <div id="search-results-list" class="feed-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 5: PROFILE & TIMETABLE -->
+        <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
+          <div class="panel-pad">
+            <div id="profile-card" class="profile-card"></div>
+
+            <div class="timetable-section">
+              <div class="panel-title-row">
+                <div>
+                  <h3 class="panel-title">Batch Timetable</h3>
+                  <p class="muted-text" id="timetable-subtitle">Weekly schedule</p>
+                </div>
+                <button id="btn-add-timetable" class="btn btn-primary btn-sm hidden" type="button">+ Add Slot</button>
+              </div>
+
+              <div id="timetable-batch-chips" class="chip-row">
+                <button type="button" class="chip" data-tt-batch="B1">B1</button>
+                <button type="button" class="chip" data-tt-batch="B2">B2</button>
+                <button type="button" class="chip" data-tt-batch="B3">B3</button>
+              </div>
+
+              <div id="timetable-day-tabs" class="day-tabs" role="tablist" aria-label="Days of Week">
+                <button type="button" class="day-tab" data-day="Monday">Mon</button>
+                <button type="button" class="day-tab" data-day="Tuesday">Tue</button>
+                <button type="button" class="day-tab" data-day="Wednesday">Wed</button>
+                <button type="button" class="day-tab" data-day="Thursday">Thu</button>
+                <button type="button" class="day-tab" data-day="Friday">Fri</button>
+                <button type="button" class="day-tab" data-day="Saturday">Sat</button>
+              </div>
+
+              <div id="timetable-list" class="timetable-list"></div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- Bottom 5-Tab Navigation -->
+      <nav class="bottom-nav" aria-label="Main Navigation">
+        <button type="button" class="nav-btn active" data-tab="home" aria-label="Home">
+          <svg viewBox="0 0 24 24" class="nav-icon"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+          <span>Home</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="reels" aria-label="Reels">
+          <svg viewBox="0 0 24 24" class="nav-icon"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M10 8.5l6 3.5-6 3.5V8.5z"/></svg>
+          <span>Reels</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="inbox" aria-label="Inbox">
+          <svg viewBox="0 0 24 24" class="nav-icon"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
+          <span>Inbox</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="search" aria-label="Search">
+          <svg viewBox="0 0 24 24" class="nav-icon"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span>Search</span>
+        </button>
+
+        <button type="button" class="nav-btn" data-tab="profile" aria-label="Profile">
+          <svg viewBox="0 0 24 24" class="nav-icon"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6"/></svg>
+          <span>Profile</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+
+  <!-- Create / Edit Content Modal (Post, Story, Reel) -->
+  <div id="modal-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-create-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-create-title">Create Content</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-create" aria-label="Close">&times;</button>
+      </div>
+
+      <div id="create-type-tabs" class="segmented-control">
+        <button type="button" class="seg-btn active" data-create-type="post">Notice Post</button>
+        <button type="button" class="seg-btn" data-create-type="story">24h Story</button>
+        <button type="button" class="seg-btn" data-create-type="reel">YT Reel</button>
+      </div>
+
+      <form id="form-create-content" class="stack-form">
+        <input type="hidden" id="create-edit-id" value="" />
+        <input type="hidden" id="create-content-type" value="post" />
+
+        <div class="form-group">
+          <label for="create-title">Title</label>
+          <input id="create-title" type="text" required minlength="2" maxlength="160" placeholder="e.g. DBMS Lab Assignment 3 Submission" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="create-subject">Subject Tag</label>
+            <input id="create-subject" type="text" required maxlength="60" placeholder="e.g. DBMS, OS, CN, General" />
+          </div>
+          <div class="form-group" id="create-batch-group">
+            <label for="create-batch">Target Batch</label>
+            <select id="create-batch">
+              <option value="ALL">ALL</option>
+              <option value="B1">B1</option>
+              <option value="B2">B2</option>
+              <option value="B3">B3</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group" id="create-body-group">
+          <label for="create-body">Details / Message</label>
+          <textarea id="create-body" rows="4" maxlength="2500" placeholder="Write clear instructions, deadlines, or announcement details..."></textarea>
+        </div>
+
+        <div class="form-group" id="create-drive-group">
+          <label for="create-drive-url">Google Drive URL (optional)</label>
+          <input id="create-drive-url" type="url" placeholder="https://drive.google.com/..." />
+        </div>
+
+        <div class="form-group hidden" id="create-youtube-group">
+          <label for="create-youtube-input">YouTube Shorts URL or Video ID</label>
+          <input id="create-youtube-input" type="text" placeholder="https://youtube.com/shorts/dQw4w9WgXcQ or ID" />
+        </div>
+
+        <button type="submit" id="btn-create-submit" class="btn btn-primary btn-full">Publish</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Story Viewer Modal -->
+  <div id="modal-story" class="modal-backdrop story-backdrop hidden" role="dialog" aria-modal="true" aria-label="Story Viewer">
+    <div class="story-viewer">
+      <div class="story-progress-bar"><div id="story-progress-fill" class="story-progress-fill"></div></div>
+      <div class="story-viewer-header">
+        <div id="story-author-meta" class="story-author-meta"></div>
+        <div class="story-viewer-controls">
+          <button type="button" id="btn-story-delete" class="btn-icon-text hidden" title="Delete Story">Delete</button>
+          <button type="button" class="modal-close" data-close-modal="modal-story" aria-label="Close Story">&times;</button>
+        </div>
+      </div>
+      <div id="story-viewer-body" class="story-viewer-body"></div>
+      <div class="story-nav-row">
+        <button type="button" id="btn-story-prev" class="btn btn-secondary btn-sm">Previous</button>
+        <button type="button" id="btn-story-next" class="btn btn-secondary btn-sm">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Admin / Approval & Student Directory Modal -->
+  <div id="modal-admin" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-admin-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-admin-title">Class Directory &amp; Approvals</h3>
+          <p id="admin-subtitle" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-admin" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="segmented-control" id="admin-view-tabs">
+        <button type="button" class="seg-btn active" data-admin-tab="pending">Pending Approvals</button>
+        <button type="button" class="seg-btn" data-admin-tab="directory">Approved Directory</button>
+      </div>
+
+      <div id="admin-batch-filter" class="chip-row">
+        <button type="button" class="chip active" data-admin-batch="ALL">All</button>
+        <button type="button" class="chip" data-admin-batch="B1">B1</button>
+        <button type="button" class="chip" data-admin-batch="B2">B2</button>
+        <button type="button" class="chip" data-admin-batch="B3">B3</button>
+      </div>
+
+      <div id="admin-list" class="admin-list"></div>
+    </div>
+  </div>
+
+  <!-- Timetable Add / Edit Modal (CR Only) -->
+  <div id="modal-timetable" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-tt-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-tt-title">Add Timetable Slot</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-timetable" aria-label="Close">&times;</button>
+      </div>
+
+      <form id="form-timetable" class="stack-form">
+        <input type="hidden" id="tt-edit-id" value="" />
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="tt-batch">Batch</label>
+            <select id="tt-batch" required>
+              <option value="B1">B1</option>
+              <option value="B2">B2</option>
+              <option value="B3">B3</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="tt-day">Day</label>
+            <select id="tt-day" required>
+              <option value="Monday">Monday</option>
+              <option value="Tuesday">Tuesday</option>
+              <option value="Wednesday">Wednesday</option>
+              <option value="Thursday">Thursday</option>
+              <option value="Friday">Friday</option>
+              <option value="Saturday">Saturday</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="tt-time">Time Slot</label>
+          <input id="tt-time" type="text" required maxlength="40" placeholder="e.g. 09:00 AM - 10:00 AM" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="tt-subject">Subject</label>
+            <input id="tt-subject" type="text" required maxlength="100" placeholder="e.g. DBMS Lab" />
+          </div>
+          <div class="form-group">
+            <label for="tt-room">Room No</label>
+            <input id="tt-room" type="text" required maxlength="30" placeholder="e.g. 1314" />
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-full">Save Timetable Slot</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Global Loading Overlay -->
+  <div id="global-loader" class="loader-overlay hidden" role="status" aria-live="polite">
+    <div class="spinner"></div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container" aria-live="assertive"></div>
+
+  <!-- Supabase JS v2 CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- App ES Modules (Relative paths for GitHub Pages) -->
+  <script type="module" src="./js/auth.js"></script>
+</body>
+</html>

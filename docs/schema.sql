@@ -1,0 +1,428 @@
+-- ============================================================================
+-- Kakshagram — Normalized PostgreSQL Schema & RLS Policies (Supabase)
+-- ============================================================================
+-- Run this script in the Supabase SQL Editor (Project -> SQL Editor -> New Query).
+-- It creates 6 normalized tables (3NF), constraints, indexes, a reporting view,
+-- helper security-definer functions, seed batches, and strict Row-Level Security.
+-- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 1. TABLES
+-- ----------------------------------------------------------------------------
+
+-- 1.1 Batches lookup table (B1, B2, B3, and ALL for class-wide notices)
+CREATE TABLE IF NOT EXISTS public.batches (
+  id SERIAL PRIMARY KEY,
+  batch_code VARCHAR(10) UNIQUE NOT NULL
+);
+
+-- Seed standard batches
+INSERT INTO public.batches (batch_code)
+VALUES ('B1'), ('B2'), ('B3'), ('ALL')
+ON CONFLICT (batch_code) DO NOTHING;
+
+-- 1.2 Student & Authority Profiles (1:1 with auth.users)
+CREATE TABLE IF NOT EXISTS public.profiles (
+  id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
+  email VARCHAR(255) UNIQUE NOT NULL
+    CONSTRAINT chk_vit_email CHECK (LOWER(email) LIKE '%@vit.edu'),
+  full_name VARCHAR(120) NOT NULL
+    CONSTRAINT chk_full_name_nonempty CHECK (LENGTH(TRIM(full_name)) >= 2),
+  prn VARCHAR(32) UNIQUE NOT NULL
+    CONSTRAINT chk_prn_nonempty CHECK (LENGTH(TRIM(prn)) >= 4),
+  roll_no VARCHAR(32) NOT NULL
+    CONSTRAINT chk_roll_nonempty CHECK (LENGTH(TRIM(roll_no)) >= 1),
+  batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
+  mobile VARCHAR(20) NOT NULL
+    CONSTRAINT chk_mobile_nonempty CHECK (LENGTH(TRIM(mobile)) >= 10),
+  role VARCHAR(10) NOT NULL DEFAULT 'student'
+    CONSTRAINT chk_profile_role CHECK (role IN ('student', 'BR', 'ACR', 'CR')),
+  is_approved BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 1.3 Posts & Stories (Notices, Deadlines, Drive Links, 24h Stories)
+CREATE TABLE IF NOT EXISTS public.posts (
+  id SERIAL PRIMARY KEY,
+  author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title VARCHAR(160) NOT NULL
+    CONSTRAINT chk_post_title_nonempty CHECK (LENGTH(TRIM(title)) >= 2),
+  body TEXT NOT NULL
+    CONSTRAINT chk_post_body_nonempty CHECK (LENGTH(TRIM(body)) >= 1),
+  subject_tag VARCHAR(60) NOT NULL DEFAULT 'General',
+  drive_url TEXT,
+  batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
+  is_story BOOLEAN NOT NULL DEFAULT FALSE,
+  expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_story_expiry CHECK (
+    (is_story = FALSE) OR (is_story = TRUE AND expires_at IS NOT NULL)
+  )
+);
+
+-- 1.4 Reels (Unlisted YouTube Shorts Academic Clips)
+CREATE TABLE IF NOT EXISTS public.reels (
+  id SERIAL PRIMARY KEY,
+  author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title VARCHAR(160) NOT NULL
+    CONSTRAINT chk_reel_title_nonempty CHECK (LENGTH(TRIM(title)) >= 2),
+  subject_tag VARCHAR(60) NOT NULL DEFAULT 'General',
+  youtube_id VARCHAR(32) NOT NULL
+    CONSTRAINT chk_youtube_id_valid CHECK (youtube_id ~ '^[A-Za-z0-9_-]{6,20}$'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 1.5 Tasks (Inbox / Problem Box queries sent to CR, ACR, or BR)
+CREATE TABLE IF NOT EXISTS public.tasks (
+  id SERIAL PRIMARY KEY,
+  student_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  target_role VARCHAR(10) NOT NULL
+    CONSTRAINT chk_task_target_role CHECK (target_role IN ('CR', 'ACR', 'BR')),
+  batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
+  problem_text TEXT NOT NULL
+    CONSTRAINT chk_problem_nonempty CHECK (LENGTH(TRIM(problem_text)) >= 5),
+  status VARCHAR(20) NOT NULL DEFAULT 'open'
+    CONSTRAINT chk_task_status CHECK (status IN ('open', 'in_progress', 'resolved')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 1.6 Timetable (Batch-wise weekly class schedule)
+CREATE TABLE IF NOT EXISTS public.timetable (
+  id SERIAL PRIMARY KEY,
+  batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
+  day_of_week VARCHAR(15) NOT NULL
+    CONSTRAINT chk_day_of_week CHECK (
+      day_of_week IN ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
+    ),
+  time_slot VARCHAR(40) NOT NULL,
+  subject VARCHAR(100) NOT NULL,
+  room_no VARCHAR(30) NOT NULL
+);
+
+-- ----------------------------------------------------------------------------
+-- 2. INDEXES (Performance Optimization)
+-- ----------------------------------------------------------------------------
+
+CREATE INDEX IF NOT EXISTS idx_posts_subject_tag ON public.posts(subject_tag);
+CREATE INDEX IF NOT EXISTS idx_posts_batch_id ON public.posts(batch_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_target_role_status ON public.tasks(target_role, status);
+
+-- Additional supporting indexes for common feed & timetable queries
+CREATE INDEX IF NOT EXISTS idx_posts_story_created ON public.posts(is_story, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_timetable_batch_day ON public.timetable(batch_id, day_of_week);
+
+-- ----------------------------------------------------------------------------
+-- 3. VIEW (DBMS Reporting View)
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE VIEW public.open_tasks_dashboard
+WITH (security_invoker = true) AS
+SELECT
+  t.id AS task_id,
+  t.target_role,
+  t.status,
+  t.problem_text,
+  t.created_at,
+  b.id AS batch_id,
+  b.batch_code,
+  p.id AS student_id,
+  p.full_name AS student_name,
+  p.prn AS student_prn,
+  p.roll_no AS student_roll_no,
+  p.email AS student_email
+FROM public.tasks t
+JOIN public.profiles p ON p.id = t.student_id
+JOIN public.batches b ON b.id = t.batch_id
+WHERE t.status IN ('open', 'in_progress')
+ORDER BY
+  CASE t.status WHEN 'open' THEN 1 ELSE 2 END,
+  t.created_at DESC;
+
+-- ----------------------------------------------------------------------------
+-- 4. RLS HELPER FUNCTIONS (SECURITY DEFINER to prevent policy recursion)
+-- ----------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.is_approved_user()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.profiles
+    WHERE id = auth.uid()
+      AND is_approved = TRUE
+  );
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_my_role()
+RETURNS VARCHAR
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT role
+  FROM public.profiles
+  WHERE id = auth.uid()
+    AND is_approved = TRUE
+  LIMIT 1;
+$$;
+
+CREATE OR REPLACE FUNCTION public.get_my_batch_id()
+RETURNS INTEGER
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT batch_id
+  FROM public.profiles
+  WHERE id = auth.uid()
+    AND is_approved = TRUE
+  LIMIT 1;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 5. ROW-LEVEL SECURITY (RLS) POLICIES
+-- ----------------------------------------------------------------------------
+
+ALTER TABLE public.batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reels ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.timetable ENABLE ROW LEVEL SECURITY;
+
+-- 5.1 batches: readable by authenticated users (needed during onboarding)
+DROP POLICY IF EXISTS "batches_select_authenticated" ON public.batches;
+CREATE POLICY "batches_select_authenticated"
+  ON public.batches
+  FOR SELECT
+  TO authenticated
+  USING (TRUE);
+
+-- 5.2 profiles
+DROP POLICY IF EXISTS "profiles_select_self_or_approved" ON public.profiles;
+CREATE POLICY "profiles_select_self_or_approved"
+  ON public.profiles
+  FOR SELECT
+  TO authenticated
+  USING (
+    auth.uid() = id
+    OR public.is_approved_user()
+  );
+
+DROP POLICY IF EXISTS "profiles_insert_own_unapproved_student" ON public.profiles;
+CREATE POLICY "profiles_insert_own_unapproved_student"
+  ON public.profiles
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    auth.uid() = id
+    AND role = 'student'
+    AND is_approved = FALSE
+    AND LOWER(email) LIKE '%@vit.edu'
+  );
+
+DROP POLICY IF EXISTS "profiles_update_cr_only" ON public.profiles;
+CREATE POLICY "profiles_update_cr_only"
+  ON public.profiles
+  FOR UPDATE
+  TO authenticated
+  USING (public.get_my_role() = 'CR')
+  WITH CHECK (public.get_my_role() = 'CR');
+
+DROP POLICY IF EXISTS "profiles_delete_cr_only" ON public.profiles;
+CREATE POLICY "profiles_delete_cr_only"
+  ON public.profiles
+  FOR DELETE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    AND id <> auth.uid()
+  );
+
+-- 5.3 posts (notices & stories)
+DROP POLICY IF EXISTS "posts_select_approved" ON public.posts;
+CREATE POLICY "posts_select_approved"
+  ON public.posts
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "posts_insert_authorities" ON public.posts;
+CREATE POLICY "posts_insert_authorities"
+  ON public.posts
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.get_my_role() IN ('CR', 'ACR', 'BR')
+    AND author_id = auth.uid()
+  );
+
+DROP POLICY IF EXISTS "posts_update_authorities" ON public.posts;
+CREATE POLICY "posts_update_authorities"
+  ON public.posts
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  )
+  WITH CHECK (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  );
+
+DROP POLICY IF EXISTS "posts_delete_authorities" ON public.posts;
+CREATE POLICY "posts_delete_authorities"
+  ON public.posts
+  FOR DELETE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  );
+
+-- 5.4 reels
+DROP POLICY IF EXISTS "reels_select_approved" ON public.reels;
+CREATE POLICY "reels_select_approved"
+  ON public.reels
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "reels_insert_authorities" ON public.reels;
+CREATE POLICY "reels_insert_authorities"
+  ON public.reels
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.get_my_role() IN ('CR', 'ACR', 'BR')
+    AND author_id = auth.uid()
+  );
+
+DROP POLICY IF EXISTS "reels_update_authorities" ON public.reels;
+CREATE POLICY "reels_update_authorities"
+  ON public.reels
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  )
+  WITH CHECK (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  );
+
+DROP POLICY IF EXISTS "reels_delete_authorities" ON public.reels;
+CREATE POLICY "reels_delete_authorities"
+  ON public.reels
+  FOR DELETE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND author_id = auth.uid())
+  );
+
+-- 5.5 tasks (Inbox / Problem Box)
+DROP POLICY IF EXISTS "tasks_select_owner_or_target_authority" ON public.tasks;
+CREATE POLICY "tasks_select_owner_or_target_authority"
+  ON public.tasks
+  FOR SELECT
+  TO authenticated
+  USING (
+    public.is_approved_user()
+    AND (
+      student_id = auth.uid()
+      OR public.get_my_role() = 'CR'
+      OR (public.get_my_role() = 'ACR' AND target_role = 'ACR')
+      OR (
+        public.get_my_role() = 'BR'
+        AND target_role = 'BR'
+        AND batch_id = public.get_my_batch_id()
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "tasks_insert_approved_student" ON public.tasks;
+CREATE POLICY "tasks_insert_approved_student"
+  ON public.tasks
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.is_approved_user()
+    AND student_id = auth.uid()
+    AND status = 'open'
+  );
+
+DROP POLICY IF EXISTS "tasks_update_target_authority" ON public.tasks;
+CREATE POLICY "tasks_update_target_authority"
+  ON public.tasks
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.is_approved_user()
+    AND (
+      public.get_my_role() = 'CR'
+      OR (public.get_my_role() = 'ACR' AND target_role = 'ACR')
+      OR (
+        public.get_my_role() = 'BR'
+        AND target_role = 'BR'
+        AND batch_id = public.get_my_batch_id()
+      )
+    )
+  )
+  WITH CHECK (
+    public.is_approved_user()
+    AND (
+      public.get_my_role() = 'CR'
+      OR (public.get_my_role() = 'ACR' AND target_role = 'ACR')
+      OR (
+        public.get_my_role() = 'BR'
+        AND target_role = 'BR'
+        AND batch_id = public.get_my_batch_id()
+      )
+    )
+  );
+
+-- 5.6 timetable
+DROP POLICY IF EXISTS "timetable_select_approved" ON public.timetable;
+CREATE POLICY "timetable_select_approved"
+  ON public.timetable
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "timetable_insert_cr_only" ON public.timetable;
+CREATE POLICY "timetable_insert_cr_only"
+  ON public.timetable
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.get_my_role() = 'CR');
+
+DROP POLICY IF EXISTS "timetable_update_cr_only" ON public.timetable;
+CREATE POLICY "timetable_update_cr_only"
+  ON public.timetable
+  FOR UPDATE
+  TO authenticated
+  USING (public.get_my_role() = 'CR')
+  WITH CHECK (public.get_my_role() = 'CR');
+
+DROP POLICY IF EXISTS "timetable_delete_cr_only" ON public.timetable;
+CREATE POLICY "timetable_delete_cr_only"
+  ON public.timetable
+  FOR DELETE
+  TO authenticated
+  USING (public.get_my_role() = 'CR');
+
+-- ============================================================================
+-- BOOTSTRAP FIRST CR (Run manually after your CR signs up & submits onboarding):
+-- UPDATE public.profiles
+-- SET role = 'CR', is_approved = TRUE
+-- WHERE email = 'your.cr.email@vit.edu';
+-- ============================================================================

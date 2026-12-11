@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Kakshagram Logo">
+  <defs>
+    <linearGradient id="kgGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#feda75" />
+      <stop offset="28%" stop-color="#fa7e1e" />
+      <stop offset="55%" stop-color="#d62976" />
+      <stop offset="80%" stop-color="#962fbf" />
+      <stop offset="100%" stop-color="#4f5bd5" />
+    </linearGradient>
+    <linearGradient id="kgInner" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#141418" />
+      <stop offset="100%" stop-color="#050507" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#kgGrad)" />
+  <rect x="26" y="26" width="460" height="460" rx="96" fill="url(#kgInner)" />
+  <rect x="44" y="44" width="424" height="424" rx="82" fill="none" stroke="url(#kgGrad)" stroke-width="14" opacity="0.92" />
+  <path d="M168 136h52v108l102-108h66L274 252l122 124h-68L220 264v112h-52V136z" fill="#ffffff" />
+  <circle cx="378" cy="144" r="22" fill="url(#kgGrad)" />
+</svg>
