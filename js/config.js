@@ -5,8 +5,8 @@
  * NEVER place a Supabase `service_role` key in client-side JavaScript.
  */
 
-export const SUPABASE_URL = 'https://YOUR_PROJECT_ID.supabase.co';
-export const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+export const SUPABASE_URL = 'https://yrknovmasbfnvbtklvlq.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_G9eyZj-gRmstX4vrH2vtNA_6T-BaRPo';
 export const SHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/YOUR_APPS_SCRIPT_DEPLOYMENT_ID/exec';
 
 export const ALLOWED_EMAIL_DOMAIN = '@vit.edu';
