@@ -11,6 +11,7 @@ import {
 } from './config.js';
 import { handleLogout, renderBottomNavAvatar } from './auth.js';
 import { openTimetableModal } from './admin.js';
+import { renderInboxInstantsBar } from './feed.js';
 
 let authorityTaskFilter = 'all';
 let inboxMode = 'authority'; // 'authority' | 'student'
@@ -178,6 +179,8 @@ export async function loadInboxTab() {
 
   const profile = appState.profile;
   try {
+    await renderInboxInstantsBar(true);
+
     // 1. Always load user's own submitted queries
     const { data: myTasks, error: myErr } = await supabase
       .from('tasks')

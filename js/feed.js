@@ -25,6 +25,7 @@ let cachedPosts = [];
 let cachedReels = [];
 let cachedBatchTimetable = [];
 let cachedInstants = [];
+let hasLoadedInstantsData = false;
 
 let searchBatchFilter = 'ALL_FILTER';
 let searchSubjectFilter = 'ALL';
@@ -156,104 +157,173 @@ function buildSmartInstants() {
   }
 
   // 2. Smart Timetable Instant for logged-in student's batch (B1 / B2 / B3)
-  const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
-  const dayIndex = now.getDay(); // 0=Sun .. 6=Sat
+  if (cachedBatchTimetable.length > 0) {
+    const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
+    const dayIndex = now.getDay(); // 0=Sun .. 6=Sat
 
-  let ttSlide = null;
-  let ttInstantKey = null;
+    let ttSlide = null;
+    let ttInstantKey = null;
 
-  if (dayIndex === 6) {
-    // Saturday -> Show "Kal Holiday hai" card
-    ttInstantKey = `tt:${batchCode}:${todayKey}:sat-holiday`;
-    ttSlide = {
-      isInstant: true,
-      instantType: 'holiday',
-      headerRole: `${batchCode} Timetable`,
-      headerAvatarText: '📅',
-      created_at: now.toISOString(),
-      title: 'Kal Holiday hai',
-      subtitle: 'Sunday ahead — recharge and catch up on pending submissions.'
-    };
-  } else if (dayIndex === 0) {
-    // Sunday -> Show Monday's timetable for 24h
-    const mondayRows = cachedBatchTimetable.filter((r) => r.day_of_week === 'Monday');
-    ttInstantKey = `tt:${batchCode}:${todayKey}:sun-monday`;
-    ttSlide = {
-      isInstant: true,
-      instantType: 'timetable',
-      headerRole: `${batchCode} Monday`,
-      headerAvatarText: '📅',
-      created_at: now.toISOString(),
-      title: `Monday's Timetable (${batchCode})`,
-      rows: mondayRows
-    };
-  } else {
-    // Monday-Friday
-    const todayName = DAY_NAMES[dayIndex];
-    const todayRows = cachedBatchTimetable.filter((r) => r.day_of_week === todayName);
-    const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-    let maxEndMinutes = null;
-    todayRows.forEach((slot) => {
-      const endMin = getSlotEndMinutes(slot);
-      if (endMin !== null && (maxEndMinutes === null || endMin > maxEndMinutes)) {
-        maxEndMinutes = endMin;
-      }
-    });
-
-    const todayEnded = todayRows.length > 0 && maxEndMinutes !== null && nowMinutes >= maxEndMinutes;
-
-    if (todayEnded) {
-      const tomorrowName = DAY_NAMES[dayIndex + 1];
-      const tomorrowRows = cachedBatchTimetable.filter((r) => r.day_of_week === tomorrowName);
-      ttInstantKey = `tt:${batchCode}:${todayKey}:tomorrow-${tomorrowName}`;
-
-      if (tomorrowName === 'Saturday' && tomorrowRows.length === 0) {
-        ttSlide = {
-          isInstant: true,
-          instantType: 'holiday',
-          headerRole: `${batchCode} Tomorrow`,
-          headerAvatarText: '📅',
-          created_at: now.toISOString(),
-          title: 'Kal Holiday hai',
-          subtitle: 'Classes have wrapped up for the week!'
-        };
-      } else {
-        ttSlide = {
-          isInstant: true,
-          instantType: 'timetable',
-          headerRole: `${batchCode} ${tomorrowName}`,
-          headerAvatarText: '📅',
-          created_at: now.toISOString(),
-          title: `Tomorrow's Timetable (${tomorrowName})`,
-          rows: tomorrowRows
-        };
-      }
-    } else if (todayRows.length > 0) {
-      ttInstantKey = `tt:${batchCode}:${todayKey}:today-${todayName}`;
+    if (dayIndex === 6) {
+      // Saturday -> Show "Kal Holiday hai" card
+      ttInstantKey = `tt:${batchCode}:${todayKey}:sat-holiday`;
+      ttSlide = {
+        isInstant: true,
+        instantType: 'holiday',
+        headerRole: `${batchCode} Timetable`,
+        headerAvatarText: '📅',
+        created_at: now.toISOString(),
+        title: 'Kal Holiday hai',
+        subtitle: 'Sunday ahead — recharge and catch up on pending submissions.'
+      };
+    } else if (dayIndex === 0) {
+      // Sunday -> Show Monday's timetable for 24h
+      const mondayRows = cachedBatchTimetable.filter((r) => r.day_of_week === 'Monday');
+      ttInstantKey = `tt:${batchCode}:${todayKey}:sun-monday`;
       ttSlide = {
         isInstant: true,
         instantType: 'timetable',
-        headerRole: `${batchCode} Today`,
+        headerRole: `${batchCode} Monday`,
         headerAvatarText: '📅',
         created_at: now.toISOString(),
-        title: `Today's Timetable (${todayName})`,
-        rows: todayRows
+        title: `Monday's Timetable (${batchCode})`,
+        rows: mondayRows
       };
+    } else {
+      // Monday-Friday
+      const todayName = DAY_NAMES[dayIndex];
+      const todayRows = cachedBatchTimetable.filter((r) => r.day_of_week === todayName);
+      const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+      let maxEndMinutes = null;
+      todayRows.forEach((slot) => {
+        const endMin = getSlotEndMinutes(slot);
+        if (endMin !== null && (maxEndMinutes === null || endMin > maxEndMinutes)) {
+          maxEndMinutes = endMin;
+        }
+      });
+
+      const todayEnded = todayRows.length > 0 && maxEndMinutes !== null && nowMinutes >= maxEndMinutes;
+
+      if (todayEnded) {
+        const tomorrowName = DAY_NAMES[dayIndex + 1];
+        const tomorrowRows = cachedBatchTimetable.filter((r) => r.day_of_week === tomorrowName);
+        ttInstantKey = `tt:${batchCode}:${todayKey}:tomorrow-${tomorrowName}`;
+
+        if (tomorrowName === 'Saturday' && tomorrowRows.length === 0) {
+          ttSlide = {
+            isInstant: true,
+            instantType: 'holiday',
+            headerRole: `${batchCode} Tomorrow`,
+            headerAvatarText: '📅',
+            created_at: now.toISOString(),
+            title: 'Kal Holiday hai',
+            subtitle: 'Classes have wrapped up for the week!'
+          };
+        } else {
+          ttSlide = {
+            isInstant: true,
+            instantType: 'timetable',
+            headerRole: `${batchCode} ${tomorrowName}`,
+            headerAvatarText: '📅',
+            created_at: now.toISOString(),
+            title: `Tomorrow's Timetable (${tomorrowName})`,
+            rows: tomorrowRows
+          };
+        }
+      } else if (todayRows.length > 0) {
+        ttInstantKey = `tt:${batchCode}:${todayKey}:today-${todayName}`;
+        ttSlide = {
+          isInstant: true,
+          instantType: 'timetable',
+          headerRole: `${batchCode} Today`,
+          headerAvatarText: '📅',
+          created_at: now.toISOString(),
+          title: `Today's Timetable (${todayName})`,
+          rows: todayRows
+        };
+      }
+    }
+
+    if (ttSlide && ttInstantKey && !isInstantViewed(ttInstantKey)) {
+      instants.push({
+        key: ttInstantKey,
+        barLabel: 'Timetable',
+        badgeText: '📅',
+        headerRole: ttSlide.headerRole,
+        slides: [ttSlide]
+      });
     }
   }
 
-  if (ttSlide && ttInstantKey && !isInstantViewed(ttInstantKey)) {
-    instants.push({
-      key: ttInstantKey,
-      barLabel: 'Timetable',
-      badgeText: '📅',
-      headerRole: ttSlide.headerRole,
-      slides: [ttSlide]
+  return instants;
+}
+
+function renderInstantItemsHtml(instants) {
+  return instants
+    .map(
+      (instant, idx) => `
+      <button class="story-item" type="button" data-instant-index="${idx}" role="listitem" aria-label="${escapeHtml(instant.barLabel)}">
+        <div class="story-ring story-ring-instant">
+          <div class="story-avatar">${escapeHtml(instant.badgeText)}</div>
+        </div>
+        <span class="story-label">${escapeHtml(instant.barLabel)}</span>
+      </button>
+    `
+    )
+    .join('');
+}
+
+function bindInstantRingClicks(containerEl) {
+  containerEl.querySelectorAll('[data-instant-index]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openInstantViewer(Number(btn.dataset.instantIndex));
     });
+  });
+}
+
+export async function renderInboxInstantsBar(forceRefresh = false) {
+  const bar = document.getElementById('inbox-instants-bar');
+  if (!bar || !supabase || !appState.profile?.is_approved) return;
+
+  if (forceRefresh || !hasLoadedInstantsData) {
+    try {
+      const [postsRes, ttRes] = await Promise.all([
+        supabase
+          .from('posts')
+          .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
+          .eq('is_story', false)
+          .order('created_at', { ascending: false })
+          .limit(60),
+        supabase
+          .from('timetable')
+          .select('*')
+          .eq('batch_id', appState.profile.batch_id)
+          .order('time_slot', { ascending: true })
+      ]);
+
+      if (!postsRes.error && postsRes.data) cachedPosts = postsRes.data;
+      if (!ttRes.error && ttRes.data) cachedBatchTimetable = ttRes.data;
+      hasLoadedInstantsData = true;
+    } catch {
+      // Fallback to cached state if offline
+    }
   }
 
-  return instants;
+  cachedInstants = buildSmartInstants();
+
+  if (!cachedInstants.length) {
+    bar.innerHTML = `
+      <div class="instant-empty-pill" role="status">
+        <span class="instant-empty-dot" aria-hidden="true"></span>
+        <span>No active Instants</span>
+      </div>
+    `;
+    return;
+  }
+
+  bar.innerHTML = renderInstantItemsHtml(cachedInstants);
+  bindInstantRingClicks(bar);
 }
 
 /* ==================== STORIES BAR & 9:16 VIEWER ==================== */
@@ -282,18 +352,7 @@ function renderStoriesBar() {
     `
     : '';
 
-  const instantsHtml = cachedInstants
-    .map(
-      (instant, idx) => `
-      <button class="story-item" type="button" data-instant-index="${idx}" role="listitem" aria-label="${escapeHtml(instant.barLabel)}">
-        <div class="story-ring story-ring-instant">
-          <div class="story-avatar">${escapeHtml(instant.badgeText)}</div>
-        </div>
-        <span class="story-label">${escapeHtml(instant.barLabel)}</span>
-      </button>
-    `
-    )
-    .join('');
+  const instantsHtml = renderInstantItemsHtml(cachedInstants);
 
   const storiesHtml = cachedStories
     .map((story, idx) => {
@@ -324,11 +383,7 @@ function renderStoriesBar() {
     openCreateModal('story');
   });
 
-  bar.querySelectorAll('[data-instant-index]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openInstantViewer(Number(btn.dataset.instantIndex));
-    });
-  });
+  bindInstantRingClicks(bar);
 
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -573,6 +628,7 @@ function handleStoryModalClosed() {
     viewerIsInstant = false;
     viewerInstantKey = null;
     renderStoriesBar();
+    renderInboxInstantsBar(false);
   }
 }
 
@@ -733,6 +789,7 @@ export async function loadHomeFeed() {
     cachedStories = storiesRes.data || [];
     cachedPosts = postsRes.data || [];
     cachedBatchTimetable = timetableRes.data || [];
+    hasLoadedInstantsData = true;
 
     renderStoriesBar();
 

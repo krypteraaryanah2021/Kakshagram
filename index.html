@@ -28,7 +28,6 @@
           <img src="./assets/icon-512.png" alt="Kakshagram" class="brand-icon" />
         </div>
         <h1 class="brand-wordmark brand-wordmark-lg">Kakshagram</h1>
-        <p class="auth-subtitle">Class feed, Drive resources, Reels &amp; timetable for VIT Batches B1, B2 &amp; B3.</p>
 
         <div id="config-warning" class="alert-banner hidden" role="alert">
           <strong>Setup Required:</strong> Update <code>js/config.js</code> with your Supabase Project URL and Anon Key.
@@ -152,6 +151,11 @@
               <button id="btn-refresh-inbox" class="icon-btn-sm" type="button" title="Refresh Inbox" aria-label="Refresh Inbox">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
               </button>
+            </div>
+
+            <!-- Instants Bar (Instagram Notes style) -->
+            <div class="inbox-instants-section" aria-label="Active Instants">
+              <div id="inbox-instants-bar" class="stories-bar inbox-instants-bar" role="list"></div>
             </div>
 
             <!-- Authority Segmented Switcher (visible for CR/ACR/BR) -->

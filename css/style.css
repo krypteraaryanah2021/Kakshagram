@@ -160,7 +160,7 @@ code {
 
 .brand-wordmark-lg {
   font-size: 40px;
-  margin-bottom: 8px;
+  margin-bottom: 20px;
 }
 
 .auth-subtitle {
@@ -1124,6 +1124,37 @@ code {
 }
 
 /* ==================== INBOX / PROBLEM BOX TASKS ==================== */
+
+.inbox-instants-section {
+  margin-bottom: 14px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.inbox-instants-bar {
+  padding: 2px 0;
+}
+
+.instant-empty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.instant-empty-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.65;
+}
 
 .tasks-list {
   display: flex;
