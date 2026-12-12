@@ -103,6 +103,56 @@ export function sanitizeAvatarUrl(url) {
   return '';
 }
 
+export function resolvePosterImageUrl(rawUrl) {
+  if (!rawUrl) return '';
+  const trimmed = String(rawUrl).trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname.includes('drive.google.com')) {
+      const pathMatch = parsed.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
+      if (pathMatch && pathMatch[1]) {
+        return `https://drive.google.com/thumbnail?id=${pathMatch[1]}&sz=w1080`;
+      }
+      const idParam = parsed.searchParams.get('id');
+      if (idParam && /^[A-Za-z0-9_-]+$/.test(idParam)) {
+        return `https://drive.google.com/thumbnail?id=${idParam}&sz=w1080`;
+      }
+    }
+  } catch {
+    return '';
+  }
+
+  return trimmed;
+}
+
+export function formatCompactTimeAgo(isoString) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  const diffSec = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSec < 60) return 'now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  return `${days}d`;
+}
+
+export function formatCountdown(isoString) {
+  if (!isoString) return '';
+  const diffMs = new Date(isoString).getTime() - Date.now();
+  if (diffMs <= 0) return 'Due now';
+  const totalMins = Math.floor(diffMs / 60000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hrs = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  if (days > 0) return `Due in ${days}d ${hrs}h`;
+  if (hrs > 0) return `Due in ${hrs}h ${mins}m`;
+  return `Due in ${Math.max(1, mins)}m`;
+}
+
 export function getInitials(name) {
   if (!name) return 'K';
   const parts = String(name).trim().split(/\s+/);
@@ -179,4 +229,5 @@ export function openModal(modalId) {
 export function closeModal(modalId) {
   const el = document.getElementById(modalId);
   if (el) el.classList.add('hidden');
+  window.dispatchEvent(new CustomEvent('kakshagram:modal-closed', { detail: { modalId } }));
 }

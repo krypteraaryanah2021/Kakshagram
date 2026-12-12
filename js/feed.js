@@ -2,10 +2,13 @@ import {
   appState,
   closeModal,
   escapeHtml,
+  formatCompactTimeAgo,
+  formatCountdown,
   formatTimeAgo,
   getInitials,
   isAuthorityRole,
   openModal,
+  resolvePosterImageUrl,
   sanitizeAvatarUrl,
   sanitizeExternalUrl,
   setLoading,
@@ -14,15 +17,65 @@ import {
 } from './config.js';
 import { openCreateModal } from './admin.js';
 
+const VIEWED_INSTANTS_STORAGE_KEY = 'kakshagram_viewed_instants_v1';
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
 let cachedStories = [];
 let cachedPosts = [];
 let cachedReels = [];
-let currentStoryIndex = 0;
+let cachedBatchTimetable = [];
+let cachedInstants = [];
 
 let searchBatchFilter = 'ALL_FILTER';
 let searchSubjectFilter = 'ALL';
 
-/* ==================== PERMISSION HELPERS ==================== */
+/* ==================== STORY & INSTANT VIEWER STATE ==================== */
+
+let viewerSlides = [];
+let viewerIndex = 0;
+let viewerIsInstant = false;
+let viewerInstantKey = null;
+let viewerRafId = null;
+let viewerElapsedMs = 0;
+let viewerLastTickMs = 0;
+let viewerPaused = false;
+let pressStartTime = 0;
+
+/* ==================== LOCALSTORAGE VIEWED INSTANTS ==================== */
+
+function readViewedInstants() {
+  try {
+    const raw = localStorage.getItem(VIEWED_INSTANTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const pruned = {};
+    Object.entries(parsed).forEach(([k, ts]) => {
+      if (typeof ts === 'number' && ts >= cutoff) pruned[k] = ts;
+    });
+    return pruned;
+  } catch {
+    return {};
+  }
+}
+
+function markInstantViewed(instantKey) {
+  if (!instantKey) return;
+  try {
+    const map = readViewedInstants();
+    map[instantKey] = Date.now();
+    localStorage.setItem(VIEWED_INSTANTS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function isInstantViewed(instantKey) {
+  const map = readViewedInstants();
+  return Boolean(map[instantKey]);
+}
+
+/* ==================== PERMISSION & TIME HELPERS ==================== */
 
 function canManageItem(authorId) {
   const role = appState.profile?.role;
@@ -31,11 +84,185 @@ function canManageItem(authorId) {
   return isAuthorityRole(role) && authorId === appState.profile.id;
 }
 
-/* ==================== STORIES BAR & VIEWER ==================== */
+function getLocalDateKey(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseTimeStringToMinutes(timeStr) {
+  if (!timeStr) return null;
+  const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)?$/i);
+  if (!match) return null;
+  let hrs = Number(match[1]);
+  const mins = Number(match[2]);
+  const meridiem = match[3] ? match[3].toUpperCase() : null;
+  if (meridiem === 'PM' && hrs < 12) hrs += 12;
+  if (meridiem === 'AM' && hrs === 12) hrs = 0;
+  return hrs * 60 + mins;
+}
+
+function getSlotEndMinutes(slot) {
+  if (slot.end_time) {
+    const explicit = parseTimeStringToMinutes(slot.end_time);
+    if (explicit !== null) return explicit;
+  }
+  if (!slot.time_slot) return null;
+  const parts = String(slot.time_slot).split(/\s*(?:-|–|to)\s*/i);
+  if (parts.length >= 2) {
+    return parseTimeStringToMinutes(parts[parts.length - 1]);
+  }
+  return null;
+}
+
+/* ==================== SMART VIEW-ONCE INSTANTS ==================== */
+
+function buildSmartInstants() {
+  const instants = [];
+  const now = new Date();
+  const nowMs = now.getTime();
+  const todayKey = getLocalDateKey(now);
+
+  // 1. 24h Deadlines Instant (posts where deadline_at is within the next 24 hours)
+  const next24hMs = nowMs + 24 * 60 * 60 * 1000;
+  const urgentDeadlines = cachedPosts
+    .filter((post) => {
+      if (!post.deadline_at) return false;
+      const ms = new Date(post.deadline_at).getTime();
+      return ms >= nowMs && ms <= next24hMs;
+    })
+    .sort((a, b) => new Date(a.deadline_at).getTime() - new Date(b.deadline_at).getTime());
+
+  if (urgentDeadlines.length > 0) {
+    const deadlineKey = `deadlines:${todayKey}:${urgentDeadlines.map((p) => p.id).join(',')}`;
+    if (!isInstantViewed(deadlineKey)) {
+      instants.push({
+        key: deadlineKey,
+        barLabel: '24h Due',
+        badgeText: '⏰',
+        headerRole: 'Deadlines',
+        slides: [
+          {
+            isInstant: true,
+            instantType: 'deadlines',
+            headerRole: '24h Deadlines',
+            headerAvatarText: '⏰',
+            created_at: now.toISOString(),
+            title: `${urgentDeadlines.length} Deadline${urgentDeadlines.length > 1 ? 's' : ''} in 24h`,
+            items: urgentDeadlines
+          }
+        ]
+      });
+    }
+  }
+
+  // 2. Smart Timetable Instant for logged-in student's batch (B1 / B2 / B3)
+  const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
+  const dayIndex = now.getDay(); // 0=Sun .. 6=Sat
+
+  let ttSlide = null;
+  let ttInstantKey = null;
+
+  if (dayIndex === 6) {
+    // Saturday -> Show "Kal Holiday hai" card
+    ttInstantKey = `tt:${batchCode}:${todayKey}:sat-holiday`;
+    ttSlide = {
+      isInstant: true,
+      instantType: 'holiday',
+      headerRole: `${batchCode} Timetable`,
+      headerAvatarText: '📅',
+      created_at: now.toISOString(),
+      title: 'Kal Holiday hai',
+      subtitle: 'Sunday ahead — recharge and catch up on pending submissions.'
+    };
+  } else if (dayIndex === 0) {
+    // Sunday -> Show Monday's timetable for 24h
+    const mondayRows = cachedBatchTimetable.filter((r) => r.day_of_week === 'Monday');
+    ttInstantKey = `tt:${batchCode}:${todayKey}:sun-monday`;
+    ttSlide = {
+      isInstant: true,
+      instantType: 'timetable',
+      headerRole: `${batchCode} Monday`,
+      headerAvatarText: '📅',
+      created_at: now.toISOString(),
+      title: `Monday's Timetable (${batchCode})`,
+      rows: mondayRows
+    };
+  } else {
+    // Monday-Friday
+    const todayName = DAY_NAMES[dayIndex];
+    const todayRows = cachedBatchTimetable.filter((r) => r.day_of_week === todayName);
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+
+    let maxEndMinutes = null;
+    todayRows.forEach((slot) => {
+      const endMin = getSlotEndMinutes(slot);
+      if (endMin !== null && (maxEndMinutes === null || endMin > maxEndMinutes)) {
+        maxEndMinutes = endMin;
+      }
+    });
+
+    const todayEnded = todayRows.length > 0 && maxEndMinutes !== null && nowMinutes >= maxEndMinutes;
+
+    if (todayEnded) {
+      const tomorrowName = DAY_NAMES[dayIndex + 1];
+      const tomorrowRows = cachedBatchTimetable.filter((r) => r.day_of_week === tomorrowName);
+      ttInstantKey = `tt:${batchCode}:${todayKey}:tomorrow-${tomorrowName}`;
+
+      if (tomorrowName === 'Saturday' && tomorrowRows.length === 0) {
+        ttSlide = {
+          isInstant: true,
+          instantType: 'holiday',
+          headerRole: `${batchCode} Tomorrow`,
+          headerAvatarText: '📅',
+          created_at: now.toISOString(),
+          title: 'Kal Holiday hai',
+          subtitle: 'Classes have wrapped up for the week!'
+        };
+      } else {
+        ttSlide = {
+          isInstant: true,
+          instantType: 'timetable',
+          headerRole: `${batchCode} ${tomorrowName}`,
+          headerAvatarText: '📅',
+          created_at: now.toISOString(),
+          title: `Tomorrow's Timetable (${tomorrowName})`,
+          rows: tomorrowRows
+        };
+      }
+    } else if (todayRows.length > 0) {
+      ttInstantKey = `tt:${batchCode}:${todayKey}:today-${todayName}`;
+      ttSlide = {
+        isInstant: true,
+        instantType: 'timetable',
+        headerRole: `${batchCode} Today`,
+        headerAvatarText: '📅',
+        created_at: now.toISOString(),
+        title: `Today's Timetable (${todayName})`,
+        rows: todayRows
+      };
+    }
+  }
+
+  if (ttSlide && ttInstantKey && !isInstantViewed(ttInstantKey)) {
+    instants.push({
+      key: ttInstantKey,
+      barLabel: 'Timetable',
+      badgeText: '📅',
+      headerRole: ttSlide.headerRole,
+      slides: [ttSlide]
+    });
+  }
+
+  return instants;
+}
+
+/* ==================== STORIES BAR & 9:16 VIEWER ==================== */
 
 function renderStoriesBar() {
   const bar = document.getElementById('stories-bar');
   if (!bar) return;
+
+  cachedInstants = buildSmartInstants();
 
   const canPostStory = isAuthorityRole(appState.profile?.role);
   const myAvatarUrl = sanitizeAvatarUrl(appState.profile?.avatar_url);
@@ -55,101 +282,298 @@ function renderStoriesBar() {
     `
     : '';
 
-  if (!cachedStories.length && !canPostStory) {
-    bar.innerHTML = `<div class="stories-empty">No active 24h stories right now.</div>`;
-    return;
-  }
+  const instantsHtml = cachedInstants
+    .map(
+      (instant, idx) => `
+      <button class="story-item" type="button" data-instant-index="${idx}" role="listitem" aria-label="${escapeHtml(instant.barLabel)}">
+        <div class="story-ring story-ring-instant">
+          <div class="story-avatar">${escapeHtml(instant.badgeText)}</div>
+        </div>
+        <span class="story-label">${escapeHtml(instant.barLabel)}</span>
+      </button>
+    `
+    )
+    .join('');
 
   const storiesHtml = cachedStories
     .map((story, idx) => {
-      const authorName = story.profiles?.full_name || 'Authority';
-      const batchCode = story.batches?.batch_code || 'ALL';
-      const initials = getInitials(authorName);
+      const authorRole = story.profiles?.role || 'CR';
       const avatarUrl = sanitizeAvatarUrl(story.profiles?.avatar_url);
 
       return `
-        <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View story by ${escapeHtml(authorName)}">
+        <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View ${escapeHtml(authorRole)} story">
           <div class="story-ring">
             <div class="story-avatar">
-              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorName)}" />` : escapeHtml(initials)}
+              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" />` : escapeHtml(authorRole)}
             </div>
           </div>
-          <span class="story-label">${escapeHtml(batchCode)} · ${escapeHtml(authorName.split(' ')[0])}</span>
+          <span class="story-label">${escapeHtml(authorRole)}</span>
         </button>
       `;
     })
     .join('');
 
-  bar.innerHTML = addStoryHtml + storiesHtml;
+  if (!canPostStory && !cachedInstants.length && !cachedStories.length) {
+    bar.innerHTML = `<div class="stories-empty">No active stories or instants right now.</div>`;
+    return;
+  }
+
+  bar.innerHTML = addStoryHtml + instantsHtml + storiesHtml;
 
   document.getElementById('btn-add-story-ring')?.addEventListener('click', () => {
     openCreateModal('story');
   });
 
+  bar.querySelectorAll('[data-instant-index]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openInstantViewer(Number(btn.dataset.instantIndex));
+    });
+  });
+
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.storyIndex);
-      openStoryViewer(idx);
+      openUserStoryViewer(Number(btn.dataset.storyIndex));
     });
   });
 }
 
-function openStoryViewer(index) {
-  if (!cachedStories.length) return;
-  currentStoryIndex = Math.max(0, Math.min(index, cachedStories.length - 1));
-  renderActiveStorySlide();
-  openModal('modal-story');
+function stopViewerTimer() {
+  if (viewerRafId !== null) {
+    cancelAnimationFrame(viewerRafId);
+    viewerRafId = null;
+  }
 }
 
-function renderActiveStorySlide() {
-  const story = cachedStories[currentStoryIndex];
-  if (!story) return;
+function getSlideDurationMs(slide) {
+  return slide?.isInstant ? 8000 : 6000;
+}
 
-  const authorName = story.profiles?.full_name || 'Authority';
-  const authorRole = story.profiles?.role || 'CR';
-  const batchCode = story.batches?.batch_code || 'ALL';
-  const driveUrl = sanitizeExternalUrl(story.drive_url);
+function updateProgressTracksUI(activeProgressPct) {
+  const fills = document.querySelectorAll('#story-progress-tracks .story-progress-fill');
+  fills.forEach((fillEl, i) => {
+    if (i < viewerIndex) {
+      fillEl.style.width = '100%';
+    } else if (i === viewerIndex) {
+      fillEl.style.width = `${Math.min(100, Math.max(0, activeProgressPct))}%`;
+    } else {
+      fillEl.style.width = '0%';
+    }
+  });
+}
 
-  const progressFill = document.getElementById('story-progress-fill');
-  if (progressFill) {
-    const pct = ((currentStoryIndex + 1) / cachedStories.length) * 100;
-    progressFill.style.width = `${pct}%`;
+function startViewerTimer() {
+  stopViewerTimer();
+  viewerLastTickMs = performance.now();
+
+  const tick = (now) => {
+    const slide = viewerSlides[viewerIndex];
+    if (!slide) return;
+    const duration = getSlideDurationMs(slide);
+
+    if (!viewerPaused) {
+      viewerElapsedMs += now - viewerLastTickMs;
+    }
+    viewerLastTickMs = now;
+
+    const pct = (viewerElapsedMs / duration) * 100;
+    updateProgressTracksUI(pct);
+
+    if (viewerElapsedMs >= duration) {
+      advanceStorySlide(1);
+      return;
+    }
+    viewerRafId = requestAnimationFrame(tick);
+  };
+
+  viewerRafId = requestAnimationFrame(tick);
+}
+
+function renderViewerSlide() {
+  const slide = viewerSlides[viewerIndex];
+  if (!slide) return;
+
+  viewerElapsedMs = 0;
+  viewerPaused = false;
+  document.getElementById('story-paused-pill')?.classList.add('hidden');
+
+  const tracksEl = document.getElementById('story-progress-tracks');
+  if (tracksEl) {
+    tracksEl.innerHTML = viewerSlides
+      .map(() => `<div class="story-progress-segment"><div class="story-progress-fill"></div></div>`)
+      .join('');
+    updateProgressTracksUI(0);
   }
 
   const metaEl = document.getElementById('story-author-meta');
-  if (metaEl) {
-    metaEl.innerHTML = `
-      <div class="post-author-line">
-        <strong>${escapeHtml(authorName)}</strong>
-        <span class="pill-badge pill-role-${escapeHtml(authorRole)}">${escapeHtml(authorRole)}</span>
-        <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
-      </div>
-      <div class="post-subline">${escapeHtml(formatTimeAgo(story.created_at))} · ${escapeHtml(story.subject_tag)}</div>
-    `;
-  }
-
-  const bodyEl = document.getElementById('story-viewer-body');
-  if (bodyEl) {
-    bodyEl.innerHTML = `
-      <div class="story-viewer-title">${escapeHtml(story.title)}</div>
-      <div class="story-viewer-text">${escapeHtml(story.body)}</div>
-      ${
-        driveUrl
-          ? `<a class="drive-btn" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Open in Drive</a>`
-          : ''
-      }
-    `;
-  }
-
   const deleteBtn = document.getElementById('btn-story-delete');
-  if (deleteBtn) {
-    deleteBtn.classList.toggle('hidden', !canManageItem(story.author_id));
+
+  if (slide.isInstant) {
+    if (deleteBtn) deleteBtn.classList.add('hidden');
+
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <div class="story-header-avatar">${escapeHtml(slide.headerAvatarText || '⚡')}</div>
+        <div class="story-header-text">
+          <strong>${escapeHtml(slide.headerRole)}</strong>
+          <span class="story-header-time">${escapeHtml(formatCompactTimeAgo(slide.created_at))}</span>
+        </div>
+      `;
+    }
+
+    const bodyEl = document.getElementById('story-viewer-body');
+    if (bodyEl) {
+      if (slide.instantType === 'holiday') {
+        bodyEl.innerHTML = `
+          <div class="story-holiday-card">
+            <div class="story-holiday-heading">${escapeHtml(slide.title)}</div>
+            <p class="muted-text">${escapeHtml(slide.subtitle || '')}</p>
+          </div>
+        `;
+      } else if (slide.instantType === 'deadlines') {
+        bodyEl.innerHTML = `
+          <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
+          <div class="story-instant-list">
+            ${slide.items
+              .map((item) => {
+                const ctaUrl = sanitizeExternalUrl(item.cta_url) || sanitizeExternalUrl(item.drive_url);
+                return `
+                  <div class="story-instant-item">
+                    <div class="story-instant-item-top">
+                      <strong>${escapeHtml(item.title)}</strong>
+                      <span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(item.deadline_at))}</span>
+                    </div>
+                    <div class="post-subline">#${escapeHtml(item.subject_tag)} · Batch ${escapeHtml(item.batches?.batch_code || 'ALL')}</div>
+                    ${
+                      ctaUrl
+                        ? `<a href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer" class="drive-btn" style="margin-top: 8px;">Open Link</a>`
+                        : ''
+                    }
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      } else if (slide.instantType === 'timetable') {
+        bodyEl.innerHTML = `
+          <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
+          ${
+            slide.rows && slide.rows.length
+              ? `<div class="story-instant-list">
+                  ${slide.rows
+                    .map(
+                      (slot) => `
+                      <div class="story-instant-item">
+                        <div class="story-instant-item-top">
+                          <strong>${escapeHtml(slot.subject)}</strong>
+                          <span class="tt-room">Room ${escapeHtml(slot.room_no)}</span>
+                        </div>
+                        <div class="post-subline">${escapeHtml(slot.time_slot)}</div>
+                      </div>
+                    `
+                    )
+                    .join('')}
+                </div>`
+              : `<div class="story-holiday-card"><div class="story-holiday-heading">No Classes</div><p class="muted-text">No timetable entries scheduled.</p></div>`
+          }
+        `;
+      }
+    }
+  } else {
+    // User-posted Story (CR / ACR / BR)
+    const authorRole = slide.profiles?.role || 'CR';
+    const avatarUrl = sanitizeAvatarUrl(slide.profiles?.avatar_url);
+    const posterUrl = resolvePosterImageUrl(slide.image_url);
+    const driveUrl = sanitizeExternalUrl(slide.drive_url);
+    const ctaUrl = sanitizeExternalUrl(slide.cta_url);
+    const ctaLabel = slide.cta_label || 'Open Link';
+
+    if (deleteBtn) {
+      deleteBtn.classList.toggle('hidden', !canManageItem(slide.author_id));
+    }
+
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <div class="story-header-avatar">
+          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" />` : escapeHtml(authorRole)}
+        </div>
+        <div class="story-header-text">
+          <strong>${escapeHtml(authorRole)}</strong>
+          <span class="story-header-time">${escapeHtml(formatCompactTimeAgo(slide.created_at))}</span>
+        </div>
+      `;
+    }
+
+    const bodyEl = document.getElementById('story-viewer-body');
+    if (bodyEl) {
+      bodyEl.innerHTML = `
+        ${posterUrl ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(slide.title)}" class="story-poster-preview" />` : ''}
+        <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
+        <div class="story-viewer-text">${escapeHtml(slide.body)}</div>
+        <div class="post-tags">
+          ${
+            ctaUrl
+              ? `<a class="drive-btn" href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ctaLabel)} &rsaquo;</a>`
+              : ''
+          }
+          ${
+            driveUrl
+              ? `<a class="drive-btn" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Open in Drive</a>`
+              : ''
+          }
+        </div>
+      `;
+    }
   }
 
-  const prevBtn = document.getElementById('btn-story-prev');
-  const nextBtn = document.getElementById('btn-story-next');
-  if (prevBtn) prevBtn.disabled = currentStoryIndex === 0;
-  if (nextBtn) nextBtn.disabled = currentStoryIndex >= cachedStories.length - 1;
+  startViewerTimer();
+}
+
+function advanceStorySlide(delta) {
+  const nextIndex = viewerIndex + delta;
+  if (nextIndex < 0) {
+    viewerIndex = 0;
+    renderViewerSlide();
+    return;
+  }
+  if (nextIndex >= viewerSlides.length) {
+    closeModal('modal-story');
+    return;
+  }
+  viewerIndex = nextIndex;
+  renderViewerSlide();
+}
+
+function openInstantViewer(instantIdx) {
+  const instant = cachedInstants[instantIdx];
+  if (!instant) return;
+  viewerIsInstant = true;
+  viewerInstantKey = instant.key;
+  viewerSlides = instant.slides;
+  viewerIndex = 0;
+  renderViewerSlide();
+  openModal('modal-story');
+}
+
+function openUserStoryViewer(storyIdx) {
+  if (!cachedStories.length) return;
+  viewerIsInstant = false;
+  viewerInstantKey = null;
+  viewerSlides = cachedStories;
+  viewerIndex = Math.max(0, Math.min(storyIdx, cachedStories.length - 1));
+  renderViewerSlide();
+  openModal('modal-story');
+}
+
+function handleStoryModalClosed() {
+  stopViewerTimer();
+  viewerPaused = false;
+  if (viewerIsInstant && viewerInstantKey) {
+    markInstantViewed(viewerInstantKey);
+    viewerIsInstant = false;
+    viewerInstantKey = null;
+    renderStoriesBar();
+  }
 }
 
 /* ==================== NOTICE POST CARD RENDERER ==================== */
@@ -160,7 +584,20 @@ function renderPostCardHtml(post) {
   const authorAvatar = sanitizeAvatarUrl(post.profiles?.avatar_url);
   const batchCode = post.batches?.batch_code || 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
+  const posterUrl = resolvePosterImageUrl(post.image_url);
+  const ctaUrl = sanitizeExternalUrl(post.cta_url);
+  const ctaLabel = post.cta_label || 'Open Link';
   const editable = canManageItem(post.author_id);
+
+  const ctaBarHtml = (attached) =>
+    ctaUrl
+      ? `<a class="post-cta-bar ${attached ? 'post-cta-bar-attached' : 'post-cta-bar-standalone'}" href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer">
+          <span>${escapeHtml(ctaLabel)}</span>
+          <svg viewBox="0 0 24 24" class="post-cta-chevron" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M9 6l6 6-6 6"/>
+          </svg>
+        </a>`
+      : '';
 
   return `
     <article class="post-card" data-post-id="${post.id}">
@@ -185,9 +622,23 @@ function renderPostCardHtml(post) {
       <h3 class="post-title">${escapeHtml(post.title)}</h3>
       <p class="post-body">${escapeHtml(post.body)}</p>
 
+      ${
+        posterUrl
+          ? `<div class="post-poster-wrap">
+              <img class="post-poster-img" src="${escapeHtml(posterUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" />
+              ${ctaBarHtml(true)}
+            </div>`
+          : ctaBarHtml(false)
+      }
+
       <div class="post-footer">
         <div class="post-tags">
           <span class="pill-badge pill-subject">#${escapeHtml(post.subject_tag)}</span>
+          ${
+            post.deadline_at && new Date(post.deadline_at).getTime() >= Date.now()
+              ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>`
+              : ''
+          }
         </div>
         ${
           driveUrl
@@ -253,8 +704,9 @@ export async function loadHomeFeed() {
   const feedList = document.getElementById('feed-list');
   try {
     const nowIso = new Date().toISOString();
+    const myBatchId = appState.profile.batch_id;
 
-    const [storiesRes, postsRes] = await Promise.all([
+    const [storiesRes, postsRes, timetableRes] = await Promise.all([
       supabase
         .from('posts')
         .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
@@ -266,14 +718,21 @@ export async function loadHomeFeed() {
         .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
         .eq('is_story', false)
         .order('created_at', { ascending: false })
-        .limit(60)
+        .limit(60),
+      supabase
+        .from('timetable')
+        .select('*')
+        .eq('batch_id', myBatchId)
+        .order('time_slot', { ascending: true })
     ]);
 
     if (storiesRes.error) throw storiesRes.error;
     if (postsRes.error) throw postsRes.error;
+    if (timetableRes.error) throw timetableRes.error;
 
     cachedStories = storiesRes.data || [];
     cachedPosts = postsRes.data || [];
+    cachedBatchTimetable = timetableRes.data || [];
 
     renderStoriesBar();
 
@@ -403,7 +862,63 @@ export async function loadReelsFeed() {
   }
 }
 
-/* ==================== SEARCH TAB ==================== */
+/* ==================== SEARCH TAB & UPCOMING DEADLINES ==================== */
+
+function renderUpcomingDeadlines(emptyQuery) {
+  const section = document.getElementById('search-deadlines-section');
+  const listEl = document.getElementById('search-deadlines-list');
+  if (!section || !listEl) return;
+
+  if (!emptyQuery) {
+    section.classList.add('hidden');
+    return;
+  }
+
+  const nowMs = Date.now();
+  const upcoming = cachedPosts
+    .filter((p) => p.deadline_at && new Date(p.deadline_at).getTime() >= nowMs)
+    .sort((a, b) => new Date(a.deadline_at).getTime() - new Date(b.deadline_at).getTime());
+
+  section.classList.remove('hidden');
+
+  if (!upcoming.length) {
+    listEl.innerHTML = `<div class="muted-text" style="padding: 6px 2px;">No upcoming deadlines right now.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = upcoming
+    .map((post) => {
+      const batchCode = post.batches?.batch_code || 'ALL';
+      const linkUrl = sanitizeExternalUrl(post.cta_url) || sanitizeExternalUrl(post.drive_url);
+      const dueStr = new Date(post.deadline_at).toLocaleString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit'
+      });
+
+      return `
+        <article class="deadline-card">
+          <div class="deadline-card-top">
+            <span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>
+            <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
+          </div>
+          <div class="deadline-card-title">${escapeHtml(post.title)}</div>
+          <div class="post-subline">Due: ${escapeHtml(dueStr)} · #${escapeHtml(post.subject_tag)}</div>
+          ${
+            linkUrl
+              ? `<div class="deadline-card-meta">
+                  <a class="drive-btn" href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer">
+                    <span>${escapeHtml(post.cta_label || 'Open Submission')}</span>
+                  </a>
+                </div>`
+              : ''
+          }
+        </article>
+      `;
+    })
+    .join('');
+}
 
 function renderSubjectChips() {
   const container = document.getElementById('search-subject-chips');
@@ -439,6 +954,7 @@ function renderSearchResults() {
   if (!container) return;
 
   const q = (queryInput?.value || '').trim().toLowerCase();
+  renderUpcomingDeadlines(q.length === 0);
 
   const filtered = cachedPosts.filter((post) => {
     const batchCode = post.batches?.batch_code || 'ALL';
@@ -455,6 +971,7 @@ function renderSearchResults() {
       post.body,
       post.subject_tag,
       post.drive_url || '',
+      post.cta_label || '',
       post.profiles?.full_name || '',
       batchCode
     ]
@@ -491,23 +1008,50 @@ export async function loadSearchCatalog() {
 /* ==================== MODULE INIT ==================== */
 
 export function initFeedModule() {
-  document.getElementById('btn-story-prev')?.addEventListener('click', () => {
-    if (currentStoryIndex > 0) {
-      currentStoryIndex -= 1;
-      renderActiveStorySlide();
-    }
-  });
+  const stage = document.getElementById('story-stage');
+  if (stage) {
+    const isInteractiveTarget = (target) =>
+      Boolean(target.closest('button, a, .story-top-chrome'));
 
-  document.getElementById('btn-story-next')?.addEventListener('click', () => {
-    if (currentStoryIndex < cachedStories.length - 1) {
-      currentStoryIndex += 1;
-      renderActiveStorySlide();
+    stage.addEventListener('pointerdown', (event) => {
+      if (isInteractiveTarget(event.target)) return;
+      pressStartTime = performance.now();
+      viewerPaused = true;
+      document.getElementById('story-paused-pill')?.classList.remove('hidden');
+    });
+
+    const handleRelease = (event, allowNav) => {
+      if (!pressStartTime) return;
+      const heldMs = performance.now() - pressStartTime;
+      pressStartTime = 0;
+      viewerPaused = false;
+      document.getElementById('story-paused-pill')?.classList.add('hidden');
+
+      if (allowNav && heldMs < 220 && !isInteractiveTarget(event.target)) {
+        const rect = stage.getBoundingClientRect();
+        const relX = event.clientX - rect.left;
+        if (relX < rect.width * 0.34) {
+          advanceStorySlide(-1);
+        } else {
+          advanceStorySlide(1);
+        }
+      }
+    };
+
+    stage.addEventListener('pointerup', (e) => handleRelease(e, true));
+    stage.addEventListener('pointercancel', (e) => handleRelease(e, false));
+    stage.addEventListener('pointerleave', (e) => handleRelease(e, false));
+  }
+
+  window.addEventListener('kakshagram:modal-closed', (event) => {
+    if (event.detail?.modalId === 'modal-story') {
+      handleStoryModalClosed();
     }
   });
 
   document.getElementById('btn-story-delete')?.addEventListener('click', async () => {
-    const story = cachedStories[currentStoryIndex];
-    if (!story || !supabase) return;
+    const story = viewerSlides[viewerIndex];
+    if (!story || story.isInstant || !supabase) return;
     if (!window.confirm('Delete this active story?')) return;
 
     setLoading(true);

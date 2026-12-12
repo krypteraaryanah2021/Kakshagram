@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
 -- Safe migration if profiles table already exists
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
 
--- 1.3 Posts & Stories (Notices, Deadlines, Drive Links, 24h Stories)
+-- 1.3 Posts & Stories (Notices, Posters, Deadlines, Drive Links, 24h Stories)
 CREATE TABLE IF NOT EXISTS public.posts (
   id SERIAL PRIMARY KEY,
   author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
@@ -55,6 +55,10 @@ CREATE TABLE IF NOT EXISTS public.posts (
     CONSTRAINT chk_post_body_nonempty CHECK (LENGTH(TRIM(body)) >= 1),
   subject_tag VARCHAR(60) NOT NULL DEFAULT 'General',
   drive_url TEXT,
+  image_url TEXT,
+  cta_label VARCHAR(80),
+  cta_url TEXT,
+  deadline_at TIMESTAMPTZ,
   batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
   is_story BOOLEAN NOT NULL DEFAULT FALSE,
   expires_at TIMESTAMPTZ,
@@ -63,6 +67,12 @@ CREATE TABLE IF NOT EXISTS public.posts (
     (is_story = FALSE) OR (is_story = TRUE AND expires_at IS NOT NULL)
   )
 );
+
+-- Safe migrations if posts table already exists
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS cta_label VARCHAR(80);
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS cta_url TEXT;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ;
 
 -- 1.4 Reels (Unlisted YouTube Shorts Academic Clips)
 CREATE TABLE IF NOT EXISTS public.reels (
@@ -99,9 +109,13 @@ CREATE TABLE IF NOT EXISTS public.timetable (
       day_of_week IN ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday')
     ),
   time_slot VARCHAR(40) NOT NULL,
+  end_time TIME,
   subject VARCHAR(100) NOT NULL,
   room_no VARCHAR(30) NOT NULL
 );
+
+-- Safe migration if timetable table already exists
+ALTER TABLE public.timetable ADD COLUMN IF NOT EXISTS end_time TIME;
 
 -- ----------------------------------------------------------------------------
 -- 2. INDEXES (Performance Optimization)
@@ -113,6 +127,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_target_role_status ON public.tasks(target_r
 
 -- Additional supporting indexes for common feed & timetable queries
 CREATE INDEX IF NOT EXISTS idx_posts_story_created ON public.posts(is_story, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_deadline_at ON public.posts(deadline_at) WHERE deadline_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_timetable_batch_day ON public.timetable(batch_id, day_of_week);
 
 -- ----------------------------------------------------------------------------

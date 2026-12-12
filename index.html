@@ -206,6 +206,13 @@
               <input id="search-query-input" type="search" placeholder="Search notices, subjects, Drive links..." autocomplete="off" />
             </div>
 
+            <div id="search-deadlines-section" class="deadlines-section hidden">
+              <div class="deadlines-header">
+                <span class="filter-label" style="margin-bottom: 0;">Upcoming Deadlines &amp; Submissions</span>
+              </div>
+              <div id="search-deadlines-list" class="deadlines-list"></div>
+            </div>
+
             <div class="filter-group">
               <span class="filter-label">Batch</span>
               <div id="search-batch-chips" class="chip-row">
@@ -345,8 +352,29 @@
         </div>
 
         <div class="form-group" id="create-drive-group">
-          <label for="create-drive-url">Google Drive URL (optional)</label>
+          <label for="create-drive-url">Google Drive Resource Link (optional)</label>
           <input id="create-drive-url" type="url" placeholder="https://drive.google.com/..." />
+        </div>
+
+        <div class="form-group" id="create-image-group">
+          <label for="create-image-url">Poster Image Link (Drive share link or Image URL)</label>
+          <input id="create-image-url" type="url" placeholder="https://drive.google.com/file/d/.../view" />
+        </div>
+
+        <div class="form-row" id="create-cta-row">
+          <div class="form-group">
+            <label for="create-cta-label">CTA Label (optional)</label>
+            <input id="create-cta-label" type="text" maxlength="80" placeholder="e.g. Register Now" />
+          </div>
+          <div class="form-group">
+            <label for="create-cta-url">CTA Link (optional)</label>
+            <input id="create-cta-url" type="url" placeholder="https://..." />
+          </div>
+        </div>
+
+        <div class="form-group" id="create-deadline-group">
+          <label for="create-deadline-at">Deadline (optional)</label>
+          <input id="create-deadline-at" type="datetime-local" />
         </div>
 
         <div class="form-group hidden" id="create-youtube-group">
@@ -359,22 +387,27 @@
     </div>
   </div>
 
-  <!-- Story Viewer Modal -->
+  <!-- Story & Instant Viewer Modal (9:16 Instagram-Style) -->
   <div id="modal-story" class="modal-backdrop story-backdrop hidden" role="dialog" aria-modal="true" aria-label="Story Viewer">
-    <div class="story-viewer">
-      <div class="story-progress-bar"><div id="story-progress-fill" class="story-progress-fill"></div></div>
-      <div class="story-viewer-header">
-        <div id="story-author-meta" class="story-author-meta"></div>
-        <div class="story-viewer-controls">
-          <button type="button" id="btn-story-delete" class="btn-icon-text hidden" title="Delete Story">Delete</button>
-          <button type="button" class="modal-close" data-close-modal="modal-story" aria-label="Close Story">&times;</button>
+    <div id="story-stage" class="story-viewer">
+      <div class="story-top-chrome">
+        <div id="story-progress-tracks" class="story-progress-tracks"></div>
+        <div class="story-viewer-header">
+          <div id="story-author-meta" class="story-author-meta"></div>
+          <div class="story-viewer-controls">
+            <span id="story-paused-pill" class="story-paused-pill hidden">Paused</span>
+            <button type="button" id="btn-story-delete" class="btn-icon-text hidden" title="Delete Story">Delete</button>
+            <button type="button" id="btn-story-close" class="modal-close story-close-btn" data-close-modal="modal-story" aria-label="Close Story">&times;</button>
+          </div>
         </div>
       </div>
-      <div id="story-viewer-body" class="story-viewer-body"></div>
-      <div class="story-nav-row">
-        <button type="button" id="btn-story-prev" class="btn btn-secondary btn-sm">Previous</button>
-        <button type="button" id="btn-story-next" class="btn btn-secondary btn-sm">Next</button>
+
+      <div id="story-tap-zones" class="story-tap-zones" aria-hidden="true">
+        <div id="story-tap-left" class="story-tap-zone story-tap-left"></div>
+        <div id="story-tap-right" class="story-tap-zone story-tap-right"></div>
       </div>
+
+      <div id="story-viewer-body" class="story-viewer-body"></div>
     </div>
   </div>
 
@@ -438,9 +471,15 @@
           </div>
         </div>
 
-        <div class="form-group">
-          <label for="tt-time">Time Slot</label>
-          <input id="tt-time" type="text" required maxlength="40" placeholder="e.g. 09:00 AM - 10:00 AM" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="tt-time">Time Slot</label>
+            <input id="tt-time" type="text" required maxlength="40" placeholder="e.g. 09:00 AM - 10:00 AM" />
+          </div>
+          <div class="form-group">
+            <label for="tt-end-time">End Time (optional)</label>
+            <input id="tt-end-time" type="time" />
+          </div>
         </div>
 
         <div class="form-row">

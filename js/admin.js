@@ -6,6 +6,7 @@ import {
   formatTimeAgo,
   isAuthorityRole,
   openModal,
+  resolvePosterImageUrl,
   sanitizeExternalUrl,
   setLoading,
   showToast,
@@ -20,6 +21,14 @@ let cachedProfiles = [];
 
 /* ==================== CREATE / EDIT CONTENT MODAL ==================== */
 
+function toLocalDatetimeInputValue(isoString) {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function setCreateTypeUI(type) {
   document.getElementById('create-content-type').value = type;
 
@@ -28,9 +37,13 @@ function setCreateTypeUI(type) {
   });
 
   const isReel = type === 'reel';
+  const isPost = type === 'post';
   document.getElementById('create-batch-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-body-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-drive-group')?.classList.toggle('hidden', isReel);
+  document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
+  document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
+  document.getElementById('create-deadline-group')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-youtube-group')?.classList.toggle('hidden', !isReel);
 
   const bodyInput = document.getElementById('create-body');
@@ -71,6 +84,10 @@ export function openCreateModal(type = 'post', existingItem = null) {
       document.getElementById('create-batch').value = batchCode;
       document.getElementById('create-body').value = existingItem.body || '';
       document.getElementById('create-drive-url').value = existingItem.drive_url || '';
+      document.getElementById('create-image-url').value = existingItem.image_url || '';
+      document.getElementById('create-cta-label').value = existingItem.cta_label || '';
+      document.getElementById('create-cta-url').value = existingItem.cta_url || '';
+      document.getElementById('create-deadline-at').value = toLocalDatetimeInputValue(existingItem.deadline_at);
     }
   } else {
     editIdInput.value = '';
@@ -137,9 +154,34 @@ async function handleCreateSubmit(event) {
     const body = document.getElementById('create-body').value.trim();
     const rawDrive = document.getElementById('create-drive-url').value.trim();
     const driveUrl = rawDrive ? sanitizeExternalUrl(rawDrive) : null;
+    const rawImage = document.getElementById('create-image-url').value.trim();
+    const imageUrl = rawImage ? resolvePosterImageUrl(rawImage) : null;
+    const ctaLabel = document.getElementById('create-cta-label').value.trim() || null;
+    const rawCtaUrl = document.getElementById('create-cta-url').value.trim();
+    const ctaUrl = rawCtaUrl ? sanitizeExternalUrl(rawCtaUrl) : null;
+    const rawDeadline = document.getElementById('create-deadline-at').value;
+    const deadlineAt = (contentType === 'post' && rawDeadline) ? new Date(rawDeadline).toISOString() : null;
 
     if (rawDrive && !driveUrl) {
       showToast('Drive URL must start with https:// or http://.', 'error');
+      setLoading(false);
+      return;
+    }
+
+    if (rawImage && !imageUrl) {
+      showToast('Poster Image Link must start with https:// or http://.', 'error');
+      setLoading(false);
+      return;
+    }
+
+    if (rawCtaUrl && !ctaUrl) {
+      showToast('CTA Link must start with https:// or http://.', 'error');
+      setLoading(false);
+      return;
+    }
+
+    if (ctaLabel && !ctaUrl) {
+      showToast('Please provide a CTA Link along with the CTA Label.', 'error');
       setLoading(false);
       return;
     }
@@ -155,6 +197,10 @@ async function handleCreateSubmit(event) {
           body,
           subject_tag: subjectTag,
           drive_url: driveUrl,
+          image_url: imageUrl,
+          cta_label: ctaLabel,
+          cta_url: ctaUrl,
+          deadline_at: deadlineAt,
           batch_id: batchId
         })
         .eq('id', Number(editId));
@@ -167,6 +213,10 @@ async function handleCreateSubmit(event) {
         body,
         subject_tag: subjectTag,
         drive_url: driveUrl,
+        image_url: imageUrl,
+        cta_label: ctaLabel,
+        cta_url: ctaUrl,
+        deadline_at: deadlineAt,
         batch_id: batchId,
         is_story: isStory,
         expires_at: expiresAt
@@ -407,6 +457,7 @@ export function openTimetableModal(existingSlot = null, defaultBatch = 'B1', def
     document.getElementById('tt-batch').value = appState.batchesById[existingSlot.batch_id] || defaultBatch;
     document.getElementById('tt-day').value = existingSlot.day_of_week || defaultDay;
     document.getElementById('tt-time').value = existingSlot.time_slot || '';
+    document.getElementById('tt-end-time').value = existingSlot.end_time ? String(existingSlot.end_time).slice(0, 5) : '';
     document.getElementById('tt-subject').value = existingSlot.subject || '';
     document.getElementById('tt-room').value = existingSlot.room_no || '';
   } else {
@@ -414,6 +465,7 @@ export function openTimetableModal(existingSlot = null, defaultBatch = 'B1', def
     if (titleEl) titleEl.textContent = 'Add Timetable Slot';
     document.getElementById('tt-batch').value = defaultBatch;
     document.getElementById('tt-day').value = defaultDay;
+    document.getElementById('tt-end-time').value = '';
   }
 
   openModal('modal-timetable');
@@ -428,6 +480,7 @@ async function handleTimetableSubmit(event) {
   const batchId = appState.batchesByCode[batchCode];
   const dayOfWeek = document.getElementById('tt-day').value;
   const timeSlot = document.getElementById('tt-time').value.trim();
+  const rawEndTime = document.getElementById('tt-end-time').value.trim();
   const subject = document.getElementById('tt-subject').value.trim();
   const roomNo = document.getElementById('tt-room').value.trim();
 
@@ -437,6 +490,7 @@ async function handleTimetableSubmit(event) {
       batch_id: batchId,
       day_of_week: dayOfWeek,
       time_slot: timeSlot,
+      end_time: rawEndTime || null,
       subject,
       room_no: roomNo
     };

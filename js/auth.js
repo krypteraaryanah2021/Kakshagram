@@ -379,7 +379,7 @@ function bindGlobalListeners() {
   document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
     backdrop.addEventListener('click', (event) => {
       if (event.target === backdrop) {
-        backdrop.classList.add('hidden');
+        closeModal(backdrop.id);
       }
     });
   });

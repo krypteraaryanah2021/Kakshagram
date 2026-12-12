@@ -1,20 +1,39 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Kakshagram Logo">
   <defs>
-    <linearGradient id="kgGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+    <linearGradient id="kgCamGrad" x1="12%" y1="92%" x2="88%" y2="8%">
       <stop offset="0%" stop-color="#feda75" />
       <stop offset="28%" stop-color="#fa7e1e" />
-      <stop offset="55%" stop-color="#d62976" />
-      <stop offset="80%" stop-color="#962fbf" />
+      <stop offset="56%" stop-color="#d62976" />
+      <stop offset="82%" stop-color="#962fbf" />
       <stop offset="100%" stop-color="#4f5bd5" />
     </linearGradient>
-    <linearGradient id="kgInner" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#141418" />
-      <stop offset="100%" stop-color="#050507" />
+    <linearGradient id="kgCamBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#111116" />
+      <stop offset="100%" stop-color="#040406" />
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="116" fill="url(#kgGrad)" />
-  <rect x="26" y="26" width="460" height="460" rx="96" fill="url(#kgInner)" />
-  <rect x="44" y="44" width="424" height="424" rx="82" fill="none" stroke="url(#kgGrad)" stroke-width="14" opacity="0.92" />
-  <path d="M168 136h52v108l102-108h66L274 252l122 124h-68L220 264v112h-52V136z" fill="#ffffff" />
-  <circle cx="378" cy="144" r="22" fill="url(#kgGrad)" />
+
+  <!-- Outer dark canvas -->
+  <rect width="512" height="512" rx="120" fill="url(#kgCamBg)" />
+
+  <!-- Instagram-style rounded-square camera outline with gradient border -->
+  <rect
+    x="74"
+    y="74"
+    width="364"
+    height="364"
+    rx="96"
+    fill="none"
+    stroke="url(#kgCamGrad)"
+    stroke-width="34"
+  />
+
+  <!-- Top-right flash dot -->
+  <circle cx="356" cy="156" r="22" fill="url(#kgCamGrad)" />
+
+  <!-- Bold stylized 'K' in the center instead of lens circle -->
+  <path
+    d="M192 162h44v82l78-82h56l-86 90 92 98h-58l-82-90v90h-44V162z"
+    fill="#ffffff"
+  />
 </svg>
