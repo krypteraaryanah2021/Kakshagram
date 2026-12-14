@@ -27,6 +27,12 @@ let cachedBatchTimetable = [];
 let cachedInstants = [];
 let hasLoadedInstantsData = false;
 
+let cachedPollOptionsByPost = new Map();
+let cachedPollVotesByPost = new Map();
+let cachedHomeTrackers = [];
+let myCompletedTaskIds = new Set();
+let showCompletedHomeTrackers = false;
+
 let searchBatchFilter = 'ALL_FILTER';
 let searchSubjectFilter = 'ALL';
 
@@ -632,6 +638,380 @@ function handleStoryModalClosed() {
   }
 }
 
+/* ==================== CR COMPLIANCE TRACKERS (HOME) ==================== */
+
+function renderHomeTrackersSection() {
+  const section = document.getElementById('home-trackers-section');
+  if (!section || !appState.profile) return;
+
+  const myBatchId = appState.profile.batch_id;
+  const relevant = cachedHomeTrackers.filter((task) => {
+    const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+    return batchCode === 'ALL' || task.batch_id === myBatchId;
+  });
+
+  const pendingTasks = relevant.filter((t) => !myCompletedTaskIds.has(t.id));
+  const completedTasks = relevant.filter((t) => myCompletedTaskIds.has(t.id));
+  const visibleTasks = showCompletedHomeTrackers ? relevant : pendingTasks;
+
+  if (!relevant.length) {
+    section.classList.add('hidden');
+    section.innerHTML = '';
+    return;
+  }
+
+  section.classList.remove('hidden');
+
+  const headerHtml = `
+    <div class="home-trackers-header">
+      <span class="home-trackers-title">Action Required (${pendingTasks.length} pending)</span>
+      ${
+        completedTasks.length > 0
+          ? `<button type="button" id="btn-toggle-completed-trackers" class="btn-link-subtle">
+              ${showCompletedHomeTrackers ? 'Hide completed' : `Show ${completedTasks.length} completed`}
+            </button>`
+          : ''
+      }
+    </div>
+  `;
+
+  if (!visibleTasks.length) {
+    section.innerHTML = `
+      ${headerHtml}
+      <div class="muted-text" style="font-size: 12.5px;">All ${completedTasks.length} tracker(s) completed!</div>
+    `;
+  } else {
+    section.innerHTML =
+      headerHtml +
+      visibleTasks
+        .map((task) => {
+          const isDone = myCompletedTaskIds.has(task.id);
+          const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+          const formUrl = sanitizeExternalUrl(task.form_url);
+          const dueBadge =
+            task.deadline_at && new Date(task.deadline_at).getTime() >= Date.now()
+              ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(task.deadline_at))}</span>`
+              : '';
+
+          return `
+            <article class="tracker-home-card ${isDone ? 'is-done' : ''}">
+              <div class="tracker-home-top">
+                <div class="post-tags">
+                  <span class="pill-badge pill-cat-${escapeHtml(task.category)}">${escapeHtml(task.category)}</span>
+                  <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
+                  ${dueBadge}
+                </div>
+              </div>
+              <div class="tracker-home-title">${escapeHtml(task.title)}</div>
+              <div class="tracker-home-actions">
+                ${
+                  formUrl
+                    ? `<a class="drive-btn" href="${escapeHtml(formUrl)}" target="_blank" rel="noopener noreferrer">Open Link</a>`
+                    : '<span></span>'
+                }
+                <button
+                  type="button"
+                  class="btn btn-xs ${isDone ? 'btn-success' : 'btn-primary'}"
+                  data-toggle-tracker="${task.id}"
+                >
+                  ${isDone ? 'Done ✓' : 'Mark as Done'}
+                </button>
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+  }
+
+  document.getElementById('btn-toggle-completed-trackers')?.addEventListener('click', () => {
+    showCompletedHomeTrackers = !showCompletedHomeTrackers;
+    renderHomeTrackersSection();
+  });
+
+  section.querySelectorAll('[data-toggle-tracker]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      await toggleTrackerCompletion(Number(btn.dataset.toggleTracker));
+    });
+  });
+}
+
+async function toggleTrackerCompletion(taskId) {
+  if (!supabase || !appState.profile) return;
+  const alreadyDone = myCompletedTaskIds.has(taskId);
+
+  setLoading(true);
+  try {
+    if (alreadyDone) {
+      const { error } = await supabase
+        .from('task_completions')
+        .delete()
+        .eq('task_id', taskId)
+        .eq('user_id', appState.profile.id);
+      if (error) throw error;
+      myCompletedTaskIds.delete(taskId);
+      showToast('Marked as pending.', 'info');
+    } else {
+      const { error } = await supabase.from('task_completions').insert({
+        task_id: taskId,
+        user_id: appState.profile.id
+      });
+      if (error) throw error;
+      myCompletedTaskIds.add(taskId);
+      showToast('Marked as Done!', 'success');
+    }
+    renderHomeTrackersSection();
+  } catch (err) {
+    showToast(err.message || 'Could not update completion.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+/* ==================== IN-POST POLLS HELPERS ==================== */
+
+async function loadPollsForPosts(postIds) {
+  cachedPollOptionsByPost = new Map();
+  cachedPollVotesByPost = new Map();
+  if (!postIds.length) return;
+
+  const [optsRes, votesRes] = await Promise.all([
+    supabase
+      .from('poll_options')
+      .select('*')
+      .in('post_id', postIds)
+      .order('sort_order', { ascending: true })
+      .order('id', { ascending: true }),
+    supabase
+      .from('poll_votes')
+      .select('*')
+      .in('post_id', postIds)
+  ]);
+
+  if (optsRes.error) throw optsRes.error;
+  if (votesRes.error) throw votesRes.error;
+
+  (optsRes.data || []).forEach((opt) => {
+    if (!cachedPollOptionsByPost.has(opt.post_id)) {
+      cachedPollOptionsByPost.set(opt.post_id, []);
+    }
+    cachedPollOptionsByPost.get(opt.post_id).push(opt);
+  });
+
+  (votesRes.data || []).forEach((vote) => {
+    if (!cachedPollVotesByPost.has(vote.post_id)) {
+      cachedPollVotesByPost.set(vote.post_id, []);
+    }
+    cachedPollVotesByPost.get(vote.post_id).push(vote);
+  });
+}
+
+function renderPollHtml(post) {
+  const options = cachedPollOptionsByPost.get(post.id) || [];
+  if (options.length < 2) return '';
+
+  const votes = cachedPollVotesByPost.get(post.id) || [];
+  const totalVotes = votes.length;
+  const myVote = votes.find((v) => v.user_id === appState.profile?.id);
+  const canViewVoters = isAuthorityRole(appState.profile?.role);
+
+  const countByOption = new Map();
+  votes.forEach((v) => {
+    countByOption.set(v.option_id, (countByOption.get(v.option_id) || 0) + 1);
+  });
+
+  return `
+    <div class="poll-card-block" data-poll-block="${post.id}">
+      ${options
+        .map((opt) => {
+          const count = countByOption.get(opt.id) || 0;
+          const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
+          const selected = myVote?.option_id === opt.id;
+          return `
+            <button
+              type="button"
+              class="poll-option-btn ${selected ? 'selected' : ''}"
+              data-poll-post="${post.id}"
+              data-poll-option="${opt.id}"
+            >
+              <span class="poll-option-fill" style="width: ${pct}%;"></span>
+              <span class="poll-option-content">
+                <span>${selected ? '✓ ' : ''}${escapeHtml(opt.option_text)}</span>
+                <span class="poll-option-stats">${pct}% (${count})</span>
+              </span>
+            </button>
+          `;
+        })
+        .join('')}
+      <div class="poll-footer-meta">
+        <span>${totalVotes} vote${totalVotes === 1 ? '' : 's'}${myVote ? ' · Tap an option to change vote' : ''}</span>
+        ${
+          canViewVoters
+            ? `<button type="button" class="btn-link-subtle" data-view-voters="${post.id}">View Voters</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+async function handleCastPollVote(postId, optionId) {
+  if (!supabase || !appState.profile) return;
+  const existingVotes = cachedPollVotesByPost.get(postId) || [];
+  const myVote = existingVotes.find((v) => v.user_id === appState.profile.id);
+
+  if (myVote && myVote.option_id === optionId) return;
+
+  setLoading(true);
+  try {
+    if (myVote) {
+      const { error } = await supabase
+        .from('poll_votes')
+        .update({ option_id: optionId })
+        .eq('id', myVote.id);
+      if (error) throw error;
+      showToast('Vote updated!', 'success');
+    } else {
+      const { error } = await supabase.from('poll_votes').insert({
+        post_id: postId,
+        option_id: optionId,
+        user_id: appState.profile.id
+      });
+      if (error) throw error;
+      showToast('Vote recorded!', 'success');
+    }
+
+    await loadPollsForPosts(cachedPosts.map((p) => p.id));
+
+    const feedList = document.getElementById('feed-list');
+    if (feedList && cachedPosts.length) {
+      feedList.innerHTML = cachedPosts.map(renderPostCardHtml).join('');
+      bindPostCardActions(feedList, cachedPosts);
+    }
+    if (appState.activeTab === 'search') {
+      renderSearchResults();
+    }
+  } catch (err) {
+    showToast(err.message || 'Could not submit vote.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function openPollVotersModal(postId) {
+  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+  const post = cachedPosts.find((p) => p.id === postId);
+  const options = cachedPollOptionsByPost.get(postId) || [];
+  if (!post || !options.length) return;
+
+  const titleEl = document.getElementById('voters-modal-title');
+  const summaryEl = document.getElementById('voters-modal-summary');
+  const bodyEl = document.getElementById('voters-modal-body');
+
+  if (titleEl) titleEl.textContent = post.title;
+  if (summaryEl) summaryEl.textContent = 'Loading voter breakdown...';
+  if (bodyEl) bodyEl.innerHTML = '';
+  openModal('modal-voters');
+
+  setLoading(true);
+  try {
+    const [votesRes, profilesRes] = await Promise.all([
+      supabase.from('poll_votes').select('*').eq('post_id', postId),
+      supabase
+        .from('profiles')
+        .select('id, full_name, roll_no, batch_id, batches(batch_code)')
+        .eq('is_approved', true)
+    ]);
+
+    if (votesRes.error) throw votesRes.error;
+    if (profilesRes.error) throw profilesRes.error;
+
+    const votes = votesRes.data || [];
+    const postBatchCode = post.batches?.batch_code || appState.batchesById[post.batch_id] || 'ALL';
+
+    const approvedStudents = (profilesRes.data || [])
+      .filter((p) => postBatchCode === 'ALL' || p.batch_id === post.batch_id)
+      .sort((a, b) => {
+        const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
+          numeric: true,
+          sensitivity: 'base'
+        });
+        return cmp !== 0 ? cmp : String(a.full_name || '').localeCompare(String(b.full_name || ''));
+      });
+
+    const profileMap = new Map(approvedStudents.map((p) => [p.id, p]));
+    (profilesRes.data || []).forEach((p) => {
+      if (!profileMap.has(p.id)) profileMap.set(p.id, p);
+    });
+
+    const votedUserIds = new Set(votes.map((v) => v.user_id));
+    const notVoted = approvedStudents.filter((s) => !votedUserIds.has(s.id));
+
+    if (summaryEl) {
+      summaryEl.textContent = `${votes.length} voted · ${notVoted.length} not voted (${postBatchCode})`;
+    }
+
+    const optionCards = options
+      .map((opt) => {
+        const optVotes = votes.filter((v) => v.option_id === opt.id);
+        return `
+          <div class="voters-group-card">
+            <div class="voters-group-title">
+              <span>${escapeHtml(opt.option_text)}</span>
+              <span class="pill-badge pill-accent">${optVotes.length}</span>
+            </div>
+            ${
+              optVotes.length
+                ? optVotes
+                    .map((v) => {
+                      const u = profileMap.get(v.user_id);
+                      const batch = u?.batches?.batch_code || appState.batchesById[u?.batch_id] || '—';
+                      return `
+                        <div class="voters-row">
+                          <span>Roll ${escapeHtml(u?.roll_no || '—')} · ${escapeHtml(u?.full_name || 'Unknown')}</span>
+                          <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
+                        </div>
+                      `;
+                    })
+                    .join('')
+                : `<div class="muted-text">No votes for this option yet.</div>`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    const notVotedCard = `
+      <div class="voters-group-card">
+        <div class="voters-group-title">
+          <span>Not Voted Yet</span>
+          <span class="pill-badge pill-deadline">${notVoted.length}</span>
+        </div>
+        ${
+          notVoted.length
+            ? notVoted
+                .map((s) => {
+                  const batch = s.batches?.batch_code || appState.batchesById[s.batch_id] || '—';
+                  return `
+                    <div class="voters-row">
+                      <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
+                      <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
+                    </div>
+                  `;
+                })
+                .join('')
+            : `<div class="muted-text">Everyone in ${escapeHtml(postBatchCode)} has voted!</div>`
+        }
+      </div>
+    `;
+
+    if (bodyEl) bodyEl.innerHTML = optionCards + notVotedCard;
+  } catch (err) {
+    showToast(err.message || 'Failed to load voters.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
 /* ==================== NOTICE POST CARD RENDERER ==================== */
 
 function renderPostCardHtml(post) {
@@ -678,6 +1058,8 @@ function renderPostCardHtml(post) {
       <h3 class="post-title">${escapeHtml(post.title)}</h3>
       <p class="post-body">${escapeHtml(post.body)}</p>
 
+      ${renderPollHtml(post)}
+
       ${
         posterUrl
           ? `<div class="post-poster-wrap">
@@ -719,11 +1101,26 @@ function renderPostCardHtml(post) {
 }
 
 function bindPostCardActions(containerEl, postsSource) {
+  containerEl.querySelectorAll('[data-poll-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      handleCastPollVote(Number(btn.dataset.pollPost), Number(btn.dataset.pollOption));
+    });
+  });
+
+  containerEl.querySelectorAll('[data-view-voters]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openPollVotersModal(Number(btn.dataset.viewVoters));
+    });
+  });
+
   containerEl.querySelectorAll('[data-edit-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = Number(btn.dataset.editPost);
       const target = postsSource.find((p) => p.id === id);
-      if (target) openCreateModal('post', target);
+      if (target) {
+        target._pollOptions = cachedPollOptionsByPost.get(id) || [];
+        openCreateModal('post', target);
+      }
     });
   });
 
@@ -762,7 +1159,7 @@ export async function loadHomeFeed() {
     const nowIso = new Date().toISOString();
     const myBatchId = appState.profile.batch_id;
 
-    const [storiesRes, postsRes, timetableRes] = await Promise.all([
+    const [storiesRes, postsRes, timetableRes, tasksRes, myCompRes] = await Promise.all([
       supabase
         .from('posts')
         .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
@@ -779,19 +1176,35 @@ export async function loadHomeFeed() {
         .from('timetable')
         .select('*')
         .eq('batch_id', myBatchId)
-        .order('time_slot', { ascending: true })
+        .order('time_slot', { ascending: true }),
+      supabase
+        .from('cr_tasks')
+        .select('*, batches(batch_code)')
+        .order('deadline_at', { ascending: true, nullsFirst: false })
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('task_completions')
+        .select('task_id')
+        .eq('user_id', appState.profile.id)
     ]);
 
     if (storiesRes.error) throw storiesRes.error;
     if (postsRes.error) throw postsRes.error;
     if (timetableRes.error) throw timetableRes.error;
+    if (tasksRes.error) throw tasksRes.error;
+    if (myCompRes.error) throw myCompRes.error;
 
     cachedStories = storiesRes.data || [];
     cachedPosts = postsRes.data || [];
     cachedBatchTimetable = timetableRes.data || [];
+    cachedHomeTrackers = tasksRes.data || [];
+    myCompletedTaskIds = new Set((myCompRes.data || []).map((c) => c.task_id));
     hasLoadedInstantsData = true;
 
+    await loadPollsForPosts(cachedPosts.map((p) => p.id));
+
     renderStoriesBar();
+    renderHomeTrackersSection();
 
     if (!feedList) return;
     if (!cachedPosts.length) {

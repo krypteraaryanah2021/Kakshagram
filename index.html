@@ -132,6 +132,7 @@
           <div class="stories-section">
             <div id="stories-bar" class="stories-bar" role="list" aria-label="Class Stories"></div>
           </div>
+          <div id="home-trackers-section" class="home-trackers-section hidden" aria-label="Pending Trackers"></div>
           <div id="feed-list" class="feed-list" aria-live="polite"></div>
         </section>
 
@@ -381,6 +382,19 @@
           <input id="create-deadline-at" type="datetime-local" />
         </div>
 
+        <div id="create-poll-wrapper" class="poll-create-box">
+          <label class="toggle-row" for="create-poll-toggle">
+            <input id="create-poll-toggle" type="checkbox" />
+            <span>Add Poll (2–4 options)</span>
+          </label>
+          <div id="create-poll-options" class="poll-options-inputs hidden">
+            <input id="create-poll-opt-1" type="text" maxlength="120" placeholder="Option 1 (required)" />
+            <input id="create-poll-opt-2" type="text" maxlength="120" placeholder="Option 2 (required)" />
+            <input id="create-poll-opt-3" type="text" maxlength="120" placeholder="Option 3 (optional)" />
+            <input id="create-poll-opt-4" type="text" maxlength="120" placeholder="Option 4 (optional)" />
+          </div>
+        </div>
+
         <div class="form-group hidden" id="create-youtube-group">
           <label for="create-youtube-input">YouTube Shorts URL or Video ID</label>
           <input id="create-youtube-input" type="text" placeholder="https://youtube.com/shorts/dQw4w9WgXcQ or ID" />
@@ -427,8 +441,57 @@
       </div>
 
       <div class="segmented-control" id="admin-view-tabs">
-        <button type="button" class="seg-btn active" data-admin-tab="pending">Pending Approvals</button>
-        <button type="button" class="seg-btn" data-admin-tab="directory">Approved Directory</button>
+        <button type="button" class="seg-btn active" data-admin-tab="pending">Pending</button>
+        <button type="button" class="seg-btn" data-admin-tab="directory">Directory</button>
+        <button type="button" class="seg-btn" data-admin-tab="trackers">Trackers</button>
+      </div>
+
+      <div id="admin-trackers-controls" class="hidden" style="margin-bottom: 12px;">
+        <div class="panel-title-row" style="margin-bottom: 10px;">
+          <span class="muted-text">Compliance &amp; submission checklists</span>
+          <button id="btn-open-create-tracker" type="button" class="btn btn-primary btn-xs">+ New Tracker</button>
+        </div>
+
+        <div id="tracker-create-form-wrap" class="card-box hidden" style="margin-bottom: 12px;">
+          <form id="form-create-tracker" class="stack-form">
+            <div class="form-group">
+              <label for="tracker-title">Tracker Title</label>
+              <input id="tracker-title" type="text" required minlength="2" maxlength="160" placeholder="e.g. College Feedback Form" />
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="tracker-category">Category</label>
+                <select id="tracker-category" required>
+                  <option value="Feedback">Feedback</option>
+                  <option value="Defaulter">Defaulter</option>
+                  <option value="Form">Form</option>
+                  <option value="Submission">Submission</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="tracker-batch">Target Batch</label>
+                <select id="tracker-batch" required>
+                  <option value="ALL">ALL</option>
+                  <option value="B1">B1</option>
+                  <option value="B2">B2</option>
+                  <option value="B3">B3</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="tracker-form-url">Form / Submission Link (optional)</label>
+              <input id="tracker-form-url" type="url" placeholder="https://forms.gle/..." />
+            </div>
+            <div class="form-group">
+              <label for="tracker-deadline-at">Deadline (optional)</label>
+              <input id="tracker-deadline-at" type="datetime-local" />
+            </div>
+            <div class="form-row">
+              <button type="button" id="btn-cancel-create-tracker" class="btn btn-secondary btn-sm">Cancel</button>
+              <button type="submit" class="btn btn-primary btn-sm">Create Tracker</button>
+            </div>
+          </form>
+        </div>
       </div>
 
       <div id="admin-batch-filter" class="chip-row">
@@ -439,6 +502,47 @@
       </div>
 
       <div id="admin-list" class="admin-list"></div>
+    </div>
+  </div>
+
+  <!-- Poll Voters Breakdown Modal (CR/ACR/BR) -->
+  <div id="modal-voters" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="voters-modal-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="voters-modal-title">Poll Voters</h3>
+          <p id="voters-modal-summary" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-voters" aria-label="Close">&times;</button>
+      </div>
+      <div id="voters-modal-body" class="admin-list"></div>
+    </div>
+  </div>
+
+  <!-- CR Compliance Tracker Status Dashboard Modal -->
+  <div id="modal-tracker-dashboard" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tracker-dash-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="tracker-dash-title">Tracker Dashboard</h3>
+          <p id="tracker-dash-meta" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-tracker-dashboard" aria-label="Close">&times;</button>
+      </div>
+
+      <div id="tracker-dash-progress" class="tracker-dash-progress"></div>
+
+      <div class="tracker-dash-actions">
+        <button type="button" id="btn-copy-pending-wa" class="btn btn-secondary btn-sm">Copy Pending for WhatsApp</button>
+        <button type="button" id="btn-export-tracker-csv" class="btn btn-primary btn-sm">Export CSV</button>
+      </div>
+
+      <div class="segmented-control" id="tracker-dash-tabs">
+        <button type="button" class="seg-btn active" data-dash-tab="pending">Pending</button>
+        <button type="button" class="seg-btn" data-dash-tab="completed">Completed</button>
+      </div>
+
+      <div id="tracker-dash-list" class="admin-list"></div>
     </div>
   </div>
 

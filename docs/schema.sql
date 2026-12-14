@@ -488,6 +488,177 @@ CREATE POLICY "timetable_delete_cr_only"
   TO authenticated
   USING (public.get_my_role() = 'CR');
 
+-- ----------------------------------------------------------------------------
+-- 6. CR POWER SUITE TABLES (Polls & Compliance Trackers)
+-- ----------------------------------------------------------------------------
+
+-- 6.1 Poll Options attached to a Notice Post
+CREATE TABLE IF NOT EXISTS public.poll_options (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  option_text VARCHAR(120) NOT NULL
+    CONSTRAINT chk_poll_option_nonempty CHECK (LENGTH(TRIM(option_text)) >= 1),
+  sort_order SMALLINT NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_poll_options_post_id ON public.poll_options(post_id);
+
+-- 6.2 Poll Votes (1 active vote per approved student per post)
+CREATE TABLE IF NOT EXISTS public.poll_votes (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  option_id INTEGER NOT NULL REFERENCES public.poll_options(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_poll_vote_per_user UNIQUE (post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_poll_votes_post_id ON public.poll_votes(post_id);
+CREATE INDEX IF NOT EXISTS idx_poll_votes_option_id ON public.poll_votes(option_id);
+
+-- 6.3 CR Compliance & Submission Trackers
+CREATE TABLE IF NOT EXISTS public.cr_tasks (
+  id SERIAL PRIMARY KEY,
+  created_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  title VARCHAR(160) NOT NULL
+    CONSTRAINT chk_cr_task_title_nonempty CHECK (LENGTH(TRIM(title)) >= 2),
+  category VARCHAR(30) NOT NULL DEFAULT 'Form'
+    CONSTRAINT chk_cr_task_category CHECK (category IN ('Feedback', 'Defaulter', 'Form', 'Submission')),
+  form_url TEXT,
+  batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
+  deadline_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_cr_tasks_batch_deadline ON public.cr_tasks(batch_id, deadline_at);
+
+-- 6.4 Student Tracker Completions
+CREATE TABLE IF NOT EXISTS public.task_completions (
+  id SERIAL PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES public.cr_tasks(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_task_completion_per_user UNIQUE (task_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_completions_task_id ON public.task_completions(task_id);
+
+-- RLS for CR Power Suite tables
+ALTER TABLE public.poll_options ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.poll_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cr_tasks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.task_completions ENABLE ROW LEVEL SECURITY;
+
+-- poll_options policies
+DROP POLICY IF EXISTS "poll_options_select_approved" ON public.poll_options;
+CREATE POLICY "poll_options_select_approved"
+  ON public.poll_options
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "poll_options_write_authorities" ON public.poll_options;
+CREATE POLICY "poll_options_write_authorities"
+  ON public.poll_options
+  FOR ALL
+  TO authenticated
+  USING (public.get_my_role() IN ('CR', 'ACR', 'BR'))
+  WITH CHECK (public.get_my_role() IN ('CR', 'ACR', 'BR'));
+
+-- poll_votes policies
+DROP POLICY IF EXISTS "poll_votes_select_approved" ON public.poll_votes;
+CREATE POLICY "poll_votes_select_approved"
+  ON public.poll_votes
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "poll_votes_insert_own" ON public.poll_votes;
+CREATE POLICY "poll_votes_insert_own"
+  ON public.poll_votes
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "poll_votes_update_own" ON public.poll_votes;
+CREATE POLICY "poll_votes_update_own"
+  ON public.poll_votes
+  FOR UPDATE
+  TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid())
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "poll_votes_delete_own" ON public.poll_votes;
+CREATE POLICY "poll_votes_delete_own"
+  ON public.poll_votes
+  FOR DELETE
+  TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
+-- cr_tasks policies
+DROP POLICY IF EXISTS "cr_tasks_select_approved" ON public.cr_tasks;
+CREATE POLICY "cr_tasks_select_approved"
+  ON public.cr_tasks
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "cr_tasks_insert_authorities" ON public.cr_tasks;
+CREATE POLICY "cr_tasks_insert_authorities"
+  ON public.cr_tasks
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.get_my_role() IN ('CR', 'ACR', 'BR')
+    AND created_by = auth.uid()
+  );
+
+DROP POLICY IF EXISTS "cr_tasks_update_authorities" ON public.cr_tasks;
+CREATE POLICY "cr_tasks_update_authorities"
+  ON public.cr_tasks
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND created_by = auth.uid())
+  )
+  WITH CHECK (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND created_by = auth.uid())
+  );
+
+DROP POLICY IF EXISTS "cr_tasks_delete_authorities" ON public.cr_tasks;
+CREATE POLICY "cr_tasks_delete_authorities"
+  ON public.cr_tasks
+  FOR DELETE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'CR'
+    OR (public.get_my_role() IN ('ACR', 'BR') AND created_by = auth.uid())
+  );
+
+-- task_completions policies
+DROP POLICY IF EXISTS "task_completions_select_approved" ON public.task_completions;
+CREATE POLICY "task_completions_select_approved"
+  ON public.task_completions
+  FOR SELECT
+  TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "task_completions_insert_own" ON public.task_completions;
+CREATE POLICY "task_completions_insert_own"
+  ON public.task_completions
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "task_completions_delete_own" ON public.task_completions;
+CREATE POLICY "task_completions_delete_own"
+  ON public.task_completions
+  FOR DELETE
+  TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
 -- ============================================================================
 -- BOOTSTRAP FIRST CR (Run manually after your CR signs up & submits onboarding):
 -- UPDATE public.profiles

@@ -3,6 +3,7 @@ import {
   closeModal,
   escapeHtml,
   extractYouTubeId,
+  formatCountdown,
   formatTimeAgo,
   isAuthorityRole,
   openModal,
@@ -15,9 +16,14 @@ import {
 import { loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
 import { loadTimetable } from './inbox.js';
 
-let adminTabMode = 'pending'; // 'pending' | 'directory'
+let adminTabMode = 'pending'; // 'pending' | 'directory' | 'trackers'
 let adminBatchFilter = 'ALL';
 let cachedProfiles = [];
+let cachedCrTasks = [];
+let cachedTaskCompletions = [];
+
+let activeDashboardTask = null;
+let dashboardTabMode = 'pending'; // 'pending' | 'completed'
 
 /* ==================== CREATE / EDIT CONTENT MODAL ==================== */
 
@@ -44,12 +50,24 @@ function setCreateTypeUI(type) {
   document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
   document.getElementById('create-deadline-group')?.classList.toggle('hidden', !isPost);
+  document.getElementById('create-poll-wrapper')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-youtube-group')?.classList.toggle('hidden', !isReel);
 
   const bodyInput = document.getElementById('create-body');
   const ytInput = document.getElementById('create-youtube-input');
   if (bodyInput) bodyInput.required = !isReel;
   if (ytInput) ytInput.required = isReel;
+}
+
+function resetPollInputs() {
+  const toggle = document.getElementById('create-poll-toggle');
+  const box = document.getElementById('create-poll-options');
+  if (toggle) toggle.checked = false;
+  if (box) box.classList.add('hidden');
+  [1, 2, 3, 4].forEach((n) => {
+    const inp = document.getElementById(`create-poll-opt-${n}`);
+    if (inp) inp.value = '';
+  });
 }
 
 export function openCreateModal(type = 'post', existingItem = null) {
@@ -60,6 +78,7 @@ export function openCreateModal(type = 'post', existingItem = null) {
 
   const form = document.getElementById('form-create-content');
   form?.reset();
+  resetPollInputs();
 
   const editIdInput = document.getElementById('create-edit-id');
   const titleHeading = document.getElementById('modal-create-title');
@@ -88,6 +107,17 @@ export function openCreateModal(type = 'post', existingItem = null) {
       document.getElementById('create-cta-label').value = existingItem.cta_label || '';
       document.getElementById('create-cta-url').value = existingItem.cta_url || '';
       document.getElementById('create-deadline-at').value = toLocalDatetimeInputValue(existingItem.deadline_at);
+
+      if (resolvedType === 'post' && Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
+        const toggle = document.getElementById('create-poll-toggle');
+        const box = document.getElementById('create-poll-options');
+        if (toggle) toggle.checked = true;
+        if (box) box.classList.remove('hidden');
+        existingItem._pollOptions.slice(0, 4).forEach((opt, idx) => {
+          const inp = document.getElementById(`create-poll-opt-${idx + 1}`);
+          if (inp) inp.value = opt.option_text || '';
+        });
+      }
     }
   } else {
     editIdInput.value = '';
@@ -186,10 +216,24 @@ async function handleCreateSubmit(event) {
       return;
     }
 
+    const pollEnabled = contentType === 'post' && Boolean(document.getElementById('create-poll-toggle')?.checked);
+    const pollOptionTexts = pollEnabled
+      ? [1, 2, 3, 4]
+          .map((n) => (document.getElementById(`create-poll-opt-${n}`)?.value || '').trim())
+          .filter(Boolean)
+      : [];
+
+    if (pollEnabled && pollOptionTexts.length < 2) {
+      showToast('Please enter at least 2 poll options.', 'error');
+      setLoading(false);
+      return;
+    }
+
     const isStory = contentType === 'story';
     const expiresAt = isStory ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null;
 
     if (editId) {
+      const postId = Number(editId);
       const { error } = await supabase
         .from('posts')
         .update({
@@ -203,25 +247,45 @@ async function handleCreateSubmit(event) {
           deadline_at: deadlineAt,
           batch_id: batchId
         })
-        .eq('id', Number(editId));
+        .eq('id', postId);
       if (error) throw error;
+
+      if (contentType === 'post') {
+        await syncPostPollOptions(postId, pollEnabled ? pollOptionTexts : []);
+      }
+
       showToast('Updated successfully!', 'success');
     } else {
-      const { error } = await supabase.from('posts').insert({
-        author_id: appState.profile.id,
-        title,
-        body,
-        subject_tag: subjectTag,
-        drive_url: driveUrl,
-        image_url: imageUrl,
-        cta_label: ctaLabel,
-        cta_url: ctaUrl,
-        deadline_at: deadlineAt,
-        batch_id: batchId,
-        is_story: isStory,
-        expires_at: expiresAt
-      });
+      const { data: insertedPost, error } = await supabase
+        .from('posts')
+        .insert({
+          author_id: appState.profile.id,
+          title,
+          body,
+          subject_tag: subjectTag,
+          drive_url: driveUrl,
+          image_url: imageUrl,
+          cta_label: ctaLabel,
+          cta_url: ctaUrl,
+          deadline_at: deadlineAt,
+          batch_id: batchId,
+          is_story: isStory,
+          expires_at: expiresAt
+        })
+        .select('id')
+        .single();
       if (error) throw error;
+
+      if (pollEnabled && insertedPost?.id) {
+        const optionRows = pollOptionTexts.map((text, idx) => ({
+          post_id: insertedPost.id,
+          option_text: text,
+          sort_order: idx
+        }));
+        const { error: pollErr } = await supabase.from('poll_options').insert(optionRows);
+        if (pollErr) throw pollErr;
+      }
+
       showToast(isStory ? '24h Story posted!' : 'Notice published!', 'success');
     }
 
@@ -231,6 +295,51 @@ async function handleCreateSubmit(event) {
     showToast(err.message || 'Failed to save content.', 'error');
   } finally {
     setLoading(false);
+  }
+}
+
+async function syncPostPollOptions(postId, optionTexts) {
+  const { data: existing, error: fetchErr } = await supabase
+    .from('poll_options')
+    .select('*')
+    .eq('post_id', postId)
+    .order('sort_order', { ascending: true })
+    .order('id', { ascending: true });
+
+  if (fetchErr) throw fetchErr;
+  const oldRows = existing || [];
+
+  if (!optionTexts.length) {
+    if (oldRows.length) {
+      const { error: delAllErr } = await supabase.from('poll_options').delete().eq('post_id', postId);
+      if (delAllErr) throw delAllErr;
+    }
+    return;
+  }
+
+  for (let i = 0; i < optionTexts.length; i += 1) {
+    if (oldRows[i]) {
+      if (oldRows[i].option_text !== optionTexts[i] || oldRows[i].sort_order !== i) {
+        const { error: updErr } = await supabase
+          .from('poll_options')
+          .update({ option_text: optionTexts[i], sort_order: i })
+          .eq('id', oldRows[i].id);
+        if (updErr) throw updErr;
+      }
+    } else {
+      const { error: insErr } = await supabase.from('poll_options').insert({
+        post_id: postId,
+        option_text: optionTexts[i],
+        sort_order: i
+      });
+      if (insErr) throw insErr;
+    }
+  }
+
+  if (oldRows.length > optionTexts.length) {
+    const idsToRemove = oldRows.slice(optionTexts.length).map((r) => r.id);
+    const { error: delErr } = await supabase.from('poll_options').delete().in('id', idsToRemove);
+    if (delErr) throw delErr;
   }
 }
 
@@ -258,13 +367,25 @@ export async function refreshPendingApprovalBadge() {
 function renderAdminList() {
   const listEl = document.getElementById('admin-list');
   const subtitleEl = document.getElementById('admin-subtitle');
+  const trackerControls = document.getElementById('admin-trackers-controls');
   if (!listEl) return;
 
   const isCR = appState.profile?.role === 'CR';
   if (subtitleEl) {
-    subtitleEl.textContent = isCR
-      ? 'CR Super Admin: Approve students & assign ACR/BR roles'
-      : 'View-only Directory (Only CR can approve or edit roles)';
+    if (adminTabMode === 'trackers') {
+      subtitleEl.textContent = 'Create & monitor compliance checklists, forms & submissions';
+    } else {
+      subtitleEl.textContent = isCR
+        ? 'CR Super Admin: Approve students & assign ACR/BR roles'
+        : 'View-only Directory (Only CR can approve or edit roles)';
+    }
+  }
+
+  trackerControls?.classList.toggle('hidden', adminTabMode !== 'trackers');
+
+  if (adminTabMode === 'trackers') {
+    renderAdminTrackersList(listEl);
+    return;
   }
 
   const targetApproved = adminTabMode === 'directory';
@@ -358,20 +479,393 @@ async function fetchAdminProfiles() {
   if (!supabase) return;
   setLoading(true);
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*, batches(batch_code)')
-      .order('created_at', { ascending: false });
+    const [profilesRes, tasksRes, completionsRes] = await Promise.all([
+      supabase
+        .from('profiles')
+        .select('*, batches(batch_code)')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('cr_tasks')
+        .select('*, batches(batch_code)')
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('task_completions')
+        .select('*')
+    ]);
 
-    if (error) throw error;
-    cachedProfiles = data || [];
+    if (profilesRes.error) throw profilesRes.error;
+    if (tasksRes.error) throw tasksRes.error;
+    if (completionsRes.error) throw completionsRes.error;
+
+    cachedProfiles = profilesRes.data || [];
+    cachedCrTasks = tasksRes.data || [];
+    cachedTaskCompletions = completionsRes.data || [];
+
     renderAdminList();
     await refreshPendingApprovalBadge();
   } catch (err) {
-    showToast(err.message || 'Failed to load student directory.', 'error');
+    showToast(err.message || 'Failed to load admin panel data.', 'error');
   } finally {
     setLoading(false);
   }
+}
+
+/* ==================== CR TRACKERS LIST & STATUS DASHBOARD ==================== */
+
+function getTargetStudentsForTask(task) {
+  const targetBatchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  return cachedProfiles
+    .filter((p) => {
+      if (!p.is_approved) return false;
+      if (targetBatchCode === 'ALL') return true;
+      return p.batch_id === task.batch_id;
+    })
+    .sort((a, b) => {
+      const rollCmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
+        numeric: true,
+        sensitivity: 'base'
+      });
+      if (rollCmp !== 0) return rollCmp;
+      return String(a.full_name || '').localeCompare(String(b.full_name || ''));
+    });
+}
+
+function renderAdminTrackersList(listEl) {
+  const filteredTasks = cachedCrTasks.filter((task) => {
+    const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+    if (adminBatchFilter !== 'ALL' && batchCode !== adminBatchFilter && batchCode !== 'ALL') {
+      return false;
+    }
+    return true;
+  });
+
+  if (!filteredTasks.length) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">No Trackers yet</div>
+        <p>Click "+ New Tracker" above to track Feedback forms, Defaulter undertakings, or Submissions.</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = filteredTasks
+    .map((task) => {
+      const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+      const targetStudents = getTargetStudentsForTask(task);
+      const targetIds = new Set(targetStudents.map((s) => s.id));
+      const completedCount = cachedTaskCompletions.filter(
+        (c) => c.task_id === task.id && targetIds.has(c.user_id)
+      ).length;
+      const totalCount = targetStudents.length;
+      const canDelete = appState.profile?.role === 'CR' || task.created_by === appState.profile?.id;
+
+      return `
+        <article class="tracker-admin-card" data-open-tracker="${task.id}">
+          <div class="admin-user-top">
+            <div>
+              <div class="post-author-line">
+                <strong>${escapeHtml(task.title)}</strong>
+                <span class="pill-badge pill-cat-${escapeHtml(task.category)}">${escapeHtml(task.category)}</span>
+                <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
+              </div>
+              <div class="post-subline" style="margin-top: 4px;">
+                ${completedCount} / ${totalCount} Completed
+                ${task.deadline_at ? ` · ${escapeHtml(formatCountdown(task.deadline_at))}` : ''}
+              </div>
+            </div>
+            ${
+              canDelete
+                ? `<button type="button" class="btn btn-danger btn-xs" data-delete-tracker="${task.id}">Delete</button>`
+                : ''
+            }
+          </div>
+        </article>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-open-tracker]').forEach((card) => {
+    card.addEventListener('click', (event) => {
+      if (event.target.closest('[data-delete-tracker]')) return;
+      const taskId = Number(card.dataset.openTracker);
+      const task = cachedCrTasks.find((t) => t.id === taskId);
+      if (task) openTrackerDashboard(task);
+    });
+  });
+
+  listEl.querySelectorAll('[data-delete-tracker]').forEach((btn) => {
+    btn.addEventListener('click', async (event) => {
+      event.stopPropagation();
+      const taskId = Number(btn.dataset.deleteTracker);
+      if (!window.confirm('Delete this Tracker and all completion logs?')) return;
+      setLoading(true);
+      try {
+        const { error } = await supabase.from('cr_tasks').delete().eq('id', taskId);
+        if (error) throw error;
+        showToast('Tracker deleted.', 'success');
+        await fetchAdminProfiles();
+        await loadHomeFeed();
+      } catch (err) {
+        showToast(err.message || 'Could not delete tracker.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    });
+  });
+}
+
+async function handleCreateTrackerSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+
+  const title = document.getElementById('tracker-title').value.trim();
+  const category = document.getElementById('tracker-category').value;
+  const batchCode = document.getElementById('tracker-batch').value;
+  const batchId = appState.batchesByCode[batchCode];
+  const rawFormUrl = document.getElementById('tracker-form-url').value.trim();
+  const formUrl = rawFormUrl ? sanitizeExternalUrl(rawFormUrl) : null;
+  const rawDeadline = document.getElementById('tracker-deadline-at').value;
+  const deadlineAt = rawDeadline ? new Date(rawDeadline).toISOString() : null;
+
+  if (rawFormUrl && !formUrl) {
+    showToast('Form Link must start with https:// or http://.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const { error } = await supabase.from('cr_tasks').insert({
+      created_by: appState.profile.id,
+      title,
+      category,
+      form_url: formUrl,
+      batch_id: batchId,
+      deadline_at: deadlineAt
+    });
+    if (error) throw error;
+
+    document.getElementById('form-create-tracker')?.reset();
+    document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
+    showToast('Tracker created!', 'success');
+    await fetchAdminProfiles();
+    await loadHomeFeed();
+  } catch (err) {
+    showToast(err.message || 'Could not create tracker.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function buildTrackerDashboardData(task) {
+  const targetStudents = getTargetStudentsForTask(task);
+  const completionByUser = new Map();
+  cachedTaskCompletions
+    .filter((c) => c.task_id === task.id)
+    .forEach((c) => {
+      completionByUser.set(c.user_id, c.completed_at);
+    });
+
+  const pending = [];
+  const completed = [];
+
+  targetStudents.forEach((student) => {
+    const completedAt = completionByUser.get(student.id) || null;
+    const entry = {
+      ...student,
+      batchCode: student.batches?.batch_code || appState.batchesById[student.batch_id] || '—',
+      completedAt
+    };
+    if (completedAt) {
+      completed.push(entry);
+    } else {
+      pending.push(entry);
+    }
+  });
+
+  return { targetStudents, pending, completed };
+}
+
+function renderTrackerDashboard() {
+  if (!activeDashboardTask) return;
+  const task = activeDashboardTask;
+  const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  const { targetStudents, pending, completed } = buildTrackerDashboardData(task);
+
+  const titleEl = document.getElementById('tracker-dash-title');
+  const metaEl = document.getElementById('tracker-dash-meta');
+  const progressEl = document.getElementById('tracker-dash-progress');
+  const listEl = document.getElementById('tracker-dash-list');
+
+  if (titleEl) titleEl.textContent = task.title;
+  if (metaEl) {
+    metaEl.textContent = `${task.category} · Batch ${batchCode}${task.deadline_at ? ` · ${formatCountdown(task.deadline_at)}` : ''}`;
+  }
+
+  const total = targetStudents.length;
+  const doneCount = completed.length;
+  const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+
+  if (progressEl) {
+    progressEl.innerHTML = `
+      <div class="tracker-progress-head">
+        <span>${doneCount} / ${total} Completed</span>
+        <span>${pct}%</span>
+      </div>
+      <div class="tracker-progress-track">
+        <div class="tracker-progress-bar" style="width: ${pct}%;"></div>
+      </div>
+    `;
+  }
+
+  document.querySelectorAll('#tracker-dash-tabs [data-dash-tab]').forEach((btn) => {
+    const isPendingBtn = btn.dataset.dashTab === 'pending';
+    btn.textContent = isPendingBtn ? `Pending (${pending.length})` : `Completed (${completed.length})`;
+    btn.classList.toggle('active', btn.dataset.dashTab === dashboardTabMode);
+  });
+
+  const activeRows = dashboardTabMode === 'pending' ? pending : completed;
+  if (!listEl) return;
+
+  if (!activeRows.length) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">${dashboardTabMode === 'pending' ? 'All students completed!' : 'No completions yet'}</div>
+        <p>${dashboardTabMode === 'pending' ? 'Zero pending students remaining.' : 'Completions will appear here as students mark Done.'}</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = activeRows
+    .map(
+      (s) => `
+      <div class="admin-user-card">
+        <div class="admin-user-top" style="margin-bottom: 0;">
+          <div>
+            <div class="post-author-line">
+              <strong>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</strong>
+              <span class="pill-badge pill-batch">${escapeHtml(s.batchCode)}</span>
+            </div>
+            <div class="post-subline">${escapeHtml(s.email)}</div>
+          </div>
+          <span class="status-pill ${s.completedAt ? 'status-resolved' : 'status-open'}">
+            ${s.completedAt ? escapeHtml(formatTimeAgo(s.completedAt)) : 'Pending'}
+          </span>
+        </div>
+      </div>
+    `
+    )
+    .join('');
+}
+
+async function openTrackerDashboard(task) {
+  activeDashboardTask = task;
+  dashboardTabMode = 'pending';
+  openModal('modal-tracker-dashboard');
+
+  setLoading(true);
+  try {
+    const { data, error } = await supabase
+      .from('task_completions')
+      .select('*')
+      .eq('task_id', task.id);
+    if (error) throw error;
+
+    cachedTaskCompletions = [
+      ...cachedTaskCompletions.filter((c) => c.task_id !== task.id),
+      ...(data || [])
+    ];
+    renderTrackerDashboard();
+  } catch (err) {
+    showToast(err.message || 'Could not load tracker status.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  document.execCommand('copy');
+  ta.remove();
+}
+
+async function handleCopyPendingWhatsApp() {
+  if (!activeDashboardTask) return;
+  const task = activeDashboardTask;
+  const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  const { targetStudents, pending } = buildTrackerDashboardData(task);
+
+  let text = '';
+  if (!pending.length) {
+    text = `*${task.title} (${batchCode})*\nAll ${targetStudents.length} students have completed this task!`;
+  } else {
+    const lines = pending.map((s, idx) => `${idx + 1}. Roll ${s.roll_no} - ${s.full_name} (${s.batchCode})`);
+    text = `*${task.title} — Pending List (${batchCode})*\nPending: ${pending.length}/${targetStudents.length}\n\n${lines.join('\n')}`;
+  }
+
+  try {
+    await copyTextToClipboard(text);
+    showToast(`Copied ${pending.length} pending student(s) for WhatsApp!`, 'success');
+  } catch {
+    showToast('Unable to access clipboard.', 'error');
+  }
+}
+
+function csvEscape(value) {
+  const str = value === null || value === undefined ? '' : String(value);
+  return `"${str.replace(/"/g, '""')}"`;
+}
+
+function handleExportTrackerCsv() {
+  if (!activeDashboardTask) return;
+  const task = activeDashboardTask;
+  const { pending, completed } = buildTrackerDashboardData(task);
+
+  const rows = [
+    ['Name', 'Email', 'Batch', 'Status', 'Timestamp'],
+    ...completed.map((s) => [
+      s.full_name,
+      s.email,
+      s.batchCode,
+      'Completed',
+      s.completedAt ? new Date(s.completedAt).toISOString() : ''
+    ]),
+    ...pending.map((s) => [
+      s.full_name,
+      s.email,
+      s.batchCode,
+      'Pending',
+      ''
+    ])
+  ];
+
+  const csvContent = rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+
+  const slug = task.title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '') || 'tracker';
+
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${slug}-status.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast('CSV exported!', 'success');
 }
 
 async function setApprovalStatus(userId, approved) {
@@ -429,6 +923,7 @@ export async function openAdminModal() {
   if (!isAuthorityRole(appState.profile?.role)) return;
 
   adminTabMode = appState.profile.role === 'CR' ? 'pending' : 'directory';
+  document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
   document.querySelectorAll('#admin-view-tabs [data-admin-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.adminTab === adminTabMode);
   });
@@ -523,6 +1018,30 @@ export function initAdminModule() {
 
   document.getElementById('form-create-content')?.addEventListener('submit', handleCreateSubmit);
   document.getElementById('form-timetable')?.addEventListener('submit', handleTimetableSubmit);
+  document.getElementById('form-create-tracker')?.addEventListener('submit', handleCreateTrackerSubmit);
+
+  document.getElementById('create-poll-toggle')?.addEventListener('change', (event) => {
+    document.getElementById('create-poll-options')?.classList.toggle('hidden', !event.target.checked);
+  });
+
+  document.getElementById('btn-open-create-tracker')?.addEventListener('click', () => {
+    document.getElementById('tracker-create-form-wrap')?.classList.toggle('hidden');
+  });
+
+  document.getElementById('btn-cancel-create-tracker')?.addEventListener('click', () => {
+    document.getElementById('form-create-tracker')?.reset();
+    document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
+  });
+
+  document.getElementById('btn-copy-pending-wa')?.addEventListener('click', handleCopyPendingWhatsApp);
+  document.getElementById('btn-export-tracker-csv')?.addEventListener('click', handleExportTrackerCsv);
+
+  document.querySelectorAll('#tracker-dash-tabs [data-dash-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      dashboardTabMode = btn.dataset.dashTab;
+      renderTrackerDashboard();
+    });
+  });
 
   document.querySelectorAll('#admin-view-tabs [data-admin-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
