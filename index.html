@@ -136,51 +136,86 @@
           <div id="feed-list" class="feed-list" aria-live="polite"></div>
         </section>
 
-        <!-- TAB 2: REELS (Vertical Scroll-Snap Shorts) -->
+        <!-- TAB 2: REELS (Vertical Scroll-Snap Shorts & Club Ads) -->
         <section id="tab-reels" class="tab-panel" aria-label="Academic Reels">
+          <div class="reels-top-bar">
+            <button id="btn-reels-back" class="reels-top-btn" type="button" title="Back to Home" aria-label="Back to Home">
+              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5M12 19l-7-7 7-7"/></svg>
+            </button>
+            <span class="reels-top-title">Reels</span>
+            <button id="btn-reels-create" class="reels-top-btn hidden" type="button" title="Add Reel or Club Ad" aria-label="Add Reel or Club Ad">
+              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
           <div id="reels-container" class="reels-container" aria-live="polite"></div>
         </section>
 
-        <!-- TAB 3: INBOX (Problem Box) -->
-        <section id="tab-inbox" class="tab-panel" aria-label="Problem Box Inbox">
+        <!-- TAB 3: CHAT (Semester Switcher, Live Instants, Resources & Bucket List) -->
+        <section id="tab-inbox" class="tab-panel" aria-label="Chat and Helpdesk">
           <div class="panel-pad">
             <div class="panel-title-row">
-              <div>
-                <h2 class="panel-title">Problem Box</h2>
-                <p class="muted-text">Reach CR, ACR, or your Batch Rep directly.</p>
+              <div class="chat-semester-wrap">
+                <select id="chat-semester-select" class="chat-semester-select" aria-label="Select Semester"></select>
+                <span class="muted-text" style="font-size: 11.5px;">Live Updates, Resources &amp; Bucket List</span>
               </div>
-              <button id="btn-refresh-inbox" class="icon-btn-sm" type="button" title="Refresh Inbox" aria-label="Refresh Inbox">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
-              </button>
+              <div class="header-right">
+                <button id="btn-refresh-inbox" class="icon-btn-sm" type="button" title="Refresh Chat" aria-label="Refresh Chat">
+                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
+                </button>
+                <button id="btn-chat-level3-unlock" class="icon-btn-sm" type="button" title="CR Superpowers (Level 3)" aria-label="CR Superpowers">
+                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                </button>
+              </div>
             </div>
 
-            <!-- Instants Bar (Instagram Notes style) -->
-            <div class="inbox-instants-section" aria-label="Active Instants">
+            <div id="chat-readonly-banner" class="alert-banner hidden" role="status">
+              Read-only archive mode: viewing past semester posts. Switch back to the active semester to send queries.
+            </div>
+
+            <!-- Instants Bar (Live Timetable + Same-Day Updates + 24h Deadlines) -->
+            <div class="inbox-instants-section" aria-label="Live Timetable &amp; Instants">
               <div id="inbox-instants-bar" class="stories-bar inbox-instants-bar" role="list"></div>
             </div>
 
-            <!-- Authority Segmented Switcher (visible for CR/ACR/BR) -->
-            <div id="inbox-role-switcher" class="segmented-control hidden">
-              <button type="button" class="seg-btn active" data-inbox-mode="authority">Incoming Tasks</button>
-              <button type="button" class="seg-btn" data-inbox-mode="student">My Queries</button>
+            <!-- Faculty, Semester Plan & Compulsory Formats Search -->
+            <div class="chat-resource-box">
+              <div class="search-input-wrap" style="margin-bottom: 8px;">
+                <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <input id="chat-resource-search" type="search" placeholder="Search faculty, mobile, Sem Plan PDF, or formats..." autocomplete="off" />
+              </div>
+              <div id="chat-resource-chips" class="chip-row" style="margin-bottom: 8px;">
+                <button type="button" class="chip" data-chat-res="faculty">Faculty</button>
+                <button type="button" class="chip" data-chat-res="sem_plan">Sem Plan PDF</button>
+                <button type="button" class="chip" data-chat-res="formats">Formats</button>
+              </div>
+              <div id="chat-resource-results" class="admin-list hidden" style="margin-bottom: 12px;"></div>
             </div>
 
-            <!-- Authority Task Board -->
+            <!-- Authority Segmented Switcher (visible in Level 2/3) -->
+            <div id="inbox-role-switcher" class="segmented-control hidden">
+              <button type="button" class="seg-btn active" data-inbox-mode="authority">Bucket List</button>
+              <button type="button" class="seg-btn" data-inbox-mode="student">My Helpdesk</button>
+            </div>
+
+            <!-- Authority Bucket List -->
             <div id="inbox-authority-section" class="hidden">
               <div id="authority-status-chips" class="chip-row">
                 <button type="button" class="chip active" data-task-filter="all">All</button>
-                <button type="button" class="chip" data-task-filter="open">Open</button>
-                <button type="button" class="chip" data-task-filter="in_progress">In Progress</button>
-                <button type="button" class="chip" data-task-filter="resolved">Resolved</button>
+                <button type="button" class="chip" data-task-filter="open">Pending</button>
+                <button type="button" class="chip" data-task-filter="in_progress">Processing</button>
+                <button type="button" class="chip" data-task-filter="resolved">Completed</button>
               </div>
               <div id="authority-tasks-list" class="tasks-list"></div>
             </div>
 
-            <!-- Student Query Composer + Tracker -->
+            <!-- Student 1-on-1 Helpdesk Chat -->
             <div id="inbox-student-section">
               <form id="form-submit-task" class="card-box stack-form">
                 <div class="form-group">
-                  <label for="task-target-role">Send To Authority</label>
+                  <label for="task-target-role">Message Authority</label>
                   <select id="task-target-role" required>
                     <option value="CR">CR (Class Representative)</option>
                     <option value="ACR">ACR (Assistant Class Rep)</option>
@@ -188,38 +223,41 @@
                   </select>
                 </div>
                 <div class="form-group">
-                  <label for="task-problem-text">Describe your query or issue</label>
-                  <textarea id="task-problem-text" rows="3" required minlength="5" maxlength="1000" placeholder="e.g. Lab manual Drive link for DBMS Experiment 4 is inaccessible..."></textarea>
+                  <label for="task-problem-text">Write a message to your rep</label>
+                  <textarea id="task-problem-text" rows="2" required minlength="5" maxlength="1000" placeholder="e.g. Lab manual Drive link for DBMS Experiment 4 is inaccessible..."></textarea>
                 </div>
-                <button type="submit" class="btn btn-primary btn-full">Submit Query</button>
+                <button type="submit" id="btn-submit-task" class="btn btn-primary btn-full">Send Message</button>
               </form>
 
-              <h3 class="sub-heading">My Submitted Queries</h3>
-              <div id="student-tasks-list" class="tasks-list"></div>
+              <h3 class="sub-heading">Helpdesk Conversation</h3>
+              <div id="student-tasks-list" class="chat-thread-list"></div>
             </div>
           </div>
         </section>
 
-        <!-- TAB 4: SEARCH (Live Search & Filter Chips) -->
-        <section id="tab-search" class="tab-panel" aria-label="Search Notices and Resources">
+        <!-- TAB 4: SEARCH (Archived & Expired Posts 12-Tile Grid) -->
+        <section id="tab-search" class="tab-panel" aria-label="Search Archived Notices and Resources">
           <div class="panel-pad">
-            <div class="search-input-wrap">
-              <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
-                <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-              </svg>
-              <input id="search-query-input" type="search" placeholder="Search notices, subjects, Drive links..." autocomplete="off" />
-            </div>
-
-            <div id="search-deadlines-section" class="deadlines-section hidden">
-              <div class="deadlines-header">
-                <span class="filter-label" style="margin-bottom: 0;">Upcoming Deadlines &amp; Submissions</span>
+            <div class="search-top-bar">
+              <div class="search-input-wrap" style="flex: 1;">
+                <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+                  <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+                </svg>
+                <input id="search-query-input" type="search" placeholder="Search archived &amp; past notices..." autocomplete="off" />
               </div>
-              <div id="search-deadlines-list" class="deadlines-list"></div>
+              <button id="btn-search-saved" class="icon-btn-sm" type="button" title="Saved Posts &amp; Reels" aria-label="Open Saved Posts">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>
+              </button>
+              <button id="btn-search-edit-filters" class="icon-btn-sm hidden" type="button" title="Edit Search Sorting Levels" aria-label="Edit Search Sorting Levels">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+              </button>
             </div>
 
-            <div class="filter-group">
-              <span class="filter-label">Batch</span>
+            <div id="search-filter-levels-container"></div>
+
+            <div id="search-batch-filter-group" class="filter-group hidden">
+              <span class="filter-label">Batch (Level 2/3)</span>
               <div id="search-batch-chips" class="chip-row">
                 <button type="button" class="chip active" data-batch-filter="ALL_FILTER">All Batches</button>
                 <button type="button" class="chip" data-batch-filter="B1">B1</button>
@@ -228,17 +266,31 @@
               </div>
             </div>
 
-            <div class="filter-group">
-              <span class="filter-label">Subject</span>
-              <div id="search-subject-chips" class="chip-row"></div>
-            </div>
-
-            <div id="search-results-list" class="feed-list"></div>
+            <div id="search-archive-grid" class="explore-grid" aria-live="polite"></div>
+            <div id="search-grid-pagination" class="grid-pagination hidden"></div>
           </div>
         </section>
 
         <!-- TAB 5: PROFILE & TIMETABLE -->
         <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
+          <div class="profile-top-bar">
+            <button id="btn-profile-level2-unlock" class="icon-btn-sm" type="button" title="Authority Mode (Level 2)" aria-label="Unlock Level 2 Authority Mode">
+              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <div class="profile-top-center">
+              <span class="profile-top-title">Profile</span>
+              <span id="profile-tier-pill" class="pill-badge pill-batch">Level 1</span>
+            </div>
+            <div class="header-right">
+              <button id="btn-profile-logout-top" class="icon-btn-sm" type="button" title="Logout" aria-label="Logout">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+              </button>
+              <button id="btn-profile-menu" class="icon-btn-sm" type="button" title="Exports &amp; Result Links" aria-label="Open Menu">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+              </button>
+            </div>
+          </div>
+
           <div class="panel-pad">
             <div id="profile-card" class="profile-card"></div>
 
@@ -331,7 +383,6 @@
 
       <div id="create-type-tabs" class="segmented-control">
         <button type="button" class="seg-btn active" data-create-type="post">Notice Post</button>
-        <button type="button" class="seg-btn" data-create-type="story">24h Story</button>
         <button type="button" class="seg-btn" data-create-type="reel">YT Reel</button>
       </div>
 
@@ -394,13 +445,19 @@
         <div id="create-poll-wrapper" class="poll-create-box">
           <label class="toggle-row" for="create-poll-toggle">
             <input id="create-poll-toggle" type="checkbox" />
-            <span>Add Poll (2–4 options)</span>
+            <span>Add Poll</span>
           </label>
           <div id="create-poll-options" class="poll-options-inputs hidden">
-            <input id="create-poll-opt-1" type="text" maxlength="120" placeholder="Option 1 (required)" />
-            <input id="create-poll-opt-2" type="text" maxlength="120" placeholder="Option 2 (required)" />
-            <input id="create-poll-opt-3" type="text" maxlength="120" placeholder="Option 3 (optional)" />
-            <input id="create-poll-opt-4" type="text" maxlength="120" placeholder="Option 4 (optional)" />
+            <div id="create-poll-list" class="stack-form" style="gap: 8px;"></div>
+            <button type="button" id="btn-add-poll-option" class="btn btn-secondary btn-xs">+ Add Option</button>
+            <div class="form-group" style="margin-top: 4px;">
+              <label for="create-poll-confidentiality">Voter Visibility</label>
+              <select id="create-poll-confidentiality">
+                <option value="authorities">Authorities (CR, ACR, BR can view voters)</option>
+                <option value="cr_only">CR Only (Only CR can view voters)</option>
+                <option value="anonymous">Anonymous (Voter names hidden)</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -414,6 +471,41 @@
     </div>
   </div>
 
+  <!-- Dedicated Story Create / Edit Modal (Your Story) -->
+  <div id="modal-story-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-story-create-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-story-create-title">Add 24h Story</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-story-create" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-story-create" class="stack-form">
+        <input type="hidden" id="story-edit-id" value="" />
+        <div class="form-group">
+          <label for="story-title">One-Liner Below Card (optional)</label>
+          <input id="story-title" type="text" maxlength="160" placeholder="e.g. Tomorrow's Viva Reporting Time" />
+        </div>
+        <div class="form-group">
+          <label for="story-batch">Target Batch</label>
+          <select id="story-batch">
+            <option value="ALL">ALL</option>
+            <option value="B1">B1</option>
+            <option value="B2">B2</option>
+            <option value="B3">B3</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="story-body">Announcement Text (shown on white card)</label>
+          <textarea id="story-body" rows="4" required maxlength="1000" placeholder="Write your class announcement..."></textarea>
+        </div>
+        <div class="form-group">
+          <label for="story-image-url">Poster Photo Link (Drive or Supabase URL, optional)</label>
+          <input id="story-image-url" type="url" placeholder="https://drive.google.com/file/d/.../view" />
+        </div>
+        <button type="submit" id="btn-story-submit" class="btn btn-primary btn-full">Share Story</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Story & Instant Viewer Modal (9:16 Instagram-Style) -->
   <div id="modal-story" class="modal-backdrop story-backdrop hidden" role="dialog" aria-modal="true" aria-label="Story Viewer">
     <div id="story-stage" class="story-viewer">
@@ -423,6 +515,7 @@
           <div id="story-author-meta" class="story-author-meta"></div>
           <div class="story-viewer-controls">
             <span id="story-paused-pill" class="story-paused-pill hidden">Paused</span>
+            <button type="button" id="btn-story-edit" class="btn-icon-text hidden" style="color: #93c5fd;" title="Edit Story">Edit</button>
             <button type="button" id="btn-story-delete" class="btn-icon-text hidden" title="Delete Story">Delete</button>
             <button type="button" id="btn-story-close" class="modal-close story-close-btn" data-close-modal="modal-story" aria-label="Close Story">&times;</button>
           </div>
@@ -435,6 +528,7 @@
       </div>
 
       <div id="story-viewer-body" class="story-viewer-body"></div>
+      <div id="story-bottom-bar" class="story-bottom-bar hidden"></div>
     </div>
   </div>
 
@@ -449,25 +543,148 @@
         <button type="button" class="modal-close" data-close-modal="modal-admin" aria-label="Close">&times;</button>
       </div>
 
-      <!-- CR Semester Management Card -->
-      <div id="semester-management-card" class="semester-card hidden">
-        <div class="semester-card-top">
-          <div>
-            <span class="filter-label" style="margin-bottom: 2px;">Semester Management</span>
-            <div class="semester-active-row">
-              <span>Active:</span>
-              <span id="active-semester-label" class="pill-badge pill-accent">SY-Sem4</span>
-            </div>
-          </div>
-          <button id="btn-archive-semester" type="button" class="btn btn-danger btn-xs">Archive Current Semester</button>
-        </div>
-        <p class="post-subline">Hides current posts &amp; trackers from students without deleting them from Supabase.</p>
+      <!-- CR Superpowers Tab Bar (Level 3) -->
+      <div class="segmented-control" id="admin-view-tabs" style="overflow-x: auto;">
+        <button type="button" class="seg-btn active" data-admin-tab="pending">Pending</button>
+        <button type="button" class="seg-btn" data-admin-tab="directory">Reps &amp; Roles</button>
+        <button type="button" class="seg-btn" data-admin-tab="trackers">Trackers</button>
+        <button type="button" class="seg-btn" data-admin-tab="semester">Semesters</button>
+        <button type="button" class="seg-btn" data-admin-tab="resources">Directories</button>
       </div>
 
-      <div class="segmented-control" id="admin-view-tabs">
-        <button type="button" class="seg-btn active" data-admin-tab="pending">Pending</button>
-        <button type="button" class="seg-btn" data-admin-tab="directory">Directory</button>
-        <button type="button" class="seg-btn" data-admin-tab="trackers">Trackers</button>
+      <!-- CR Master Control: Custom 4th Post Card (shown in Reps & Roles tab) -->
+      <div id="custom-role-card" class="semester-card hidden">
+        <div class="semester-card-top">
+          <div>
+            <span class="filter-label" style="margin-bottom: 2px;">Optional 4th Custom Post</span>
+            <div id="custom-role-status" class="post-subline">Disabled</div>
+          </div>
+          <label class="toggle-row" for="custom-role-enabled-toggle" style="font-size: 12px;">
+            <input id="custom-role-enabled-toggle" type="checkbox" />
+            <span>Enabled</span>
+          </label>
+        </div>
+        <div id="custom-role-fields" class="stack-form" style="margin-top: 8px; gap: 8px;">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="custom-role-short-code">Short Code</label>
+              <input id="custom-role-short-code" type="text" maxlength="12" placeholder="e.g. TECH" />
+            </div>
+            <div class="form-group">
+              <label for="custom-role-full-title">Full Title</label>
+              <input id="custom-role-full-title" type="text" maxlength="60" placeholder="e.g. Event Coordinator" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="custom-role-user-select">Appoint 1 Student</label>
+            <select id="custom-role-user-select" class="role-select"></select>
+          </div>
+          <label class="toggle-row" for="custom-role-public-toggle" style="font-size: 12px;">
+            <input id="custom-role-public-toggle" type="checkbox" checked />
+            <span>Show personal name/photo publicly (OFF = Custom Title only)</span>
+          </label>
+          <div class="form-row">
+            <button id="btn-clear-custom-role" type="button" class="btn btn-secondary btn-xs">Clear</button>
+            <button id="btn-assign-custom-role" type="button" class="btn btn-primary btn-xs">Save Custom Post</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- CR Semester, Global Poll Confidentiality & Tier Passwords (shown in Semesters tab) -->
+      <div id="admin-semester-panel" class="hidden" style="display: flex; flex-direction: column; gap: 12px;">
+        <div id="semester-management-card" class="semester-card" style="margin-bottom: 0;">
+          <div class="semester-card-top">
+            <div>
+              <span class="filter-label" style="margin-bottom: 2px;">Global Active Semester</span>
+              <div class="semester-active-row">
+                <span>Active for all students:</span>
+                <span id="active-semester-label" class="pill-badge pill-accent">SY-Sem4</span>
+              </div>
+            </div>
+            <button id="btn-archive-semester" type="button" class="btn btn-danger btn-xs">Bulk Archive Old</button>
+          </div>
+          <div class="form-row" style="margin-top: 8px;">
+            <select id="admin-global-semester-select" class="role-select"></select>
+            <button id="btn-switch-global-semester" type="button" class="btn btn-primary btn-xs">Set Active</button>
+          </div>
+          <div class="form-row" style="margin-top: 8px;">
+            <input id="admin-new-semester-input" type="text" placeholder="New semester (e.g. TY-Sem5)" maxlength="30" />
+            <button id="btn-create-semester" type="button" class="btn btn-secondary btn-xs">+ Create &amp; Switch</button>
+          </div>
+          <p class="post-subline" style="margin-top: 6px;">Bulk Archive marks old posts, reels &amp; trackers as archived without deleting them.</p>
+        </div>
+
+        <div class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Global Poll Voter Visibility</span>
+          <div class="form-row">
+            <select id="admin-global-poll-visibility" class="role-select">
+              <option value="authorities">Authorities (CR, ACR, BR)</option>
+              <option value="cr_only">CR Only</option>
+              <option value="anonymous">Anonymous (Hidden for all)</option>
+            </select>
+            <button id="btn-save-poll-visibility" type="button" class="btn btn-primary btn-xs">Save</button>
+          </div>
+        </div>
+
+        <form id="form-update-tier-passwords" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Update Tier Access Passwords</span>
+          <div class="form-row">
+            <select id="admin-pass-tier-select" class="role-select">
+              <option value="2">Level 2 (Authorities)</option>
+              <option value="3">Level 3 (CR Superpowers)</option>
+            </select>
+            <input id="admin-pass-new-input" type="password" required minlength="4" placeholder="New password..." />
+          </div>
+          <button type="submit" class="btn btn-primary btn-xs">Update Password</button>
+        </form>
+      </div>
+
+      <!-- CR Directories, Sem Plan PDF, Formats, Result Links & Search Filters (shown in Directories tab) -->
+      <div id="admin-resources-panel" class="hidden" style="display: flex; flex-direction: column; gap: 12px;">
+        <form id="form-sem-plan-url" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Semester Plan / Timetable PDF Link</span>
+          <div class="form-row">
+            <input id="admin-sem-plan-url" type="url" placeholder="https://drive.google.com/..." />
+            <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+          </div>
+        </form>
+
+        <form id="form-add-faculty" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Faculty Directory</span>
+          <div class="form-row">
+            <input id="faculty-name" type="text" required placeholder="Faculty Name" maxlength="80" />
+            <input id="faculty-subject" type="text" required placeholder="Subject" maxlength="50" />
+          </div>
+          <div class="form-row">
+            <input id="faculty-mobile" type="tel" placeholder="Mobile" maxlength="20" />
+            <input id="faculty-email" type="email" placeholder="Email (@vit.edu)" maxlength="100" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-xs">+ Add Faculty</button>
+          <div id="admin-faculty-list" class="admin-list" style="margin-top: 6px;"></div>
+        </form>
+
+        <form id="form-add-format-link" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Compulsory Form Formats</span>
+          <div class="form-row">
+            <input id="format-title" type="text" required placeholder="Format Title (e.g. Leave Form)" maxlength="80" />
+            <input id="format-category" type="text" placeholder="Tag (e.g. Academic)" maxlength="40" />
+          </div>
+          <div class="form-row">
+            <input id="format-url" type="url" required placeholder="https://drive.google.com/..." />
+            <button type="submit" class="btn btn-primary btn-xs">+ Add Format</button>
+          </div>
+          <div id="admin-format-list" class="admin-list" style="margin-top: 6px;"></div>
+        </form>
+
+        <form id="form-add-search-filter" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Search Tab Sorting Levels</span>
+          <div class="form-row">
+            <input id="filter-level-name" type="text" required placeholder="Level Name (e.g. Unit / Exam)" maxlength="40" />
+            <input id="filter-level-options" type="text" required placeholder="Options CSV (e.g. Midsem,Endsem)" maxlength="200" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-xs">+ Add / Update Filter Level</button>
+          <div id="admin-filter-levels-list" class="admin-list" style="margin-top: 6px;"></div>
+        </form>
       </div>
 
       <div id="admin-trackers-controls" class="hidden" style="margin-bottom: 12px;">
@@ -651,6 +868,176 @@
 
         <button type="submit" class="btn btn-primary btn-full">Save Timetable Slot</button>
       </form>
+    </div>
+  </div>
+
+  <!-- Tier 2 / Tier 3 Password Unlock Modal -->
+  <div id="modal-tier-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tier-auth-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="tier-auth-title">Unlock Authority Mode</h3>
+          <p id="tier-auth-subtitle" class="muted-text">Enter access password to elevate session privileges.</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-tier-auth" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-tier-auth" class="stack-form">
+        <input type="hidden" id="tier-auth-target" value="2" />
+        <div class="form-group">
+          <label for="tier-auth-password">Tier Password</label>
+          <input id="tier-auth-password" type="password" required autocomplete="current-password" placeholder="Enter password..." />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Verify &amp; Unlock</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Profile Hamburger Menu Modal (Exports & Test Result Links) -->
+  <div id="modal-profile-menu" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-menu-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="profile-menu-title">Class Exports &amp; Results</h3>
+          <p class="muted-text">Directory CSV, Poll Results &amp; Official Result Links</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-profile-menu" aria-label="Close">&times;</button>
+      </div>
+
+      <div class="tracker-dash-actions">
+        <button type="button" id="btn-export-directory-csv" class="btn btn-secondary btn-sm">Export Directory CSV</button>
+        <button type="button" id="btn-export-polls-csv" class="btn btn-primary btn-sm">Export Poll Results CSV</button>
+      </div>
+
+      <div class="panel-title-row" style="margin-top: 8px; margin-bottom: 8px;">
+        <span class="filter-label" style="margin-bottom: 0;">Test Result Drive Links</span>
+        <button type="button" id="btn-toggle-add-result-link" class="btn btn-primary btn-xs hidden">+ Add Link</button>
+      </div>
+
+      <form id="form-add-result-link" class="card-box stack-form hidden" style="margin-bottom: 12px;">
+        <div class="form-group">
+          <label for="result-link-title">Exam / Test Title</label>
+          <input id="result-link-title" type="text" required maxlength="100" placeholder="e.g. SY Sem-4 Midsem Results" />
+        </div>
+        <div class="form-group">
+          <label for="result-link-url">Google Drive URL</label>
+          <input id="result-link-url" type="url" required placeholder="https://drive.google.com/..." />
+        </div>
+        <div class="form-row">
+          <button type="button" id="btn-cancel-result-link" class="btn btn-secondary btn-xs">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+        </div>
+      </form>
+
+      <div id="test-result-links-list" class="admin-list"></div>
+    </div>
+  </div>
+
+  <!-- Dedicated Reel / Club Ad Create Modal -->
+  <div id="modal-reel-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-reel-create-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <h3 id="modal-reel-create-title">Add Reel or Club Ad</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-reel-create" aria-label="Close">&times;</button>
+      </div>
+      <div id="reel-create-type-tabs" class="segmented-control">
+        <button type="button" class="seg-btn active" data-reel-kind="video">YouTube Reel</button>
+        <button type="button" class="seg-btn" data-reel-kind="ad">Club Advertisement</button>
+      </div>
+      <form id="form-reel-create" class="stack-form">
+        <input type="hidden" id="reel-edit-id" value="" />
+        <input type="hidden" id="reel-item-type" value="video" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="reel-title-input">Title</label>
+            <input id="reel-title-input" type="text" required minlength="2" maxlength="140" placeholder="e.g. GDG VIT Hackathon Promo" />
+          </div>
+          <div class="form-group">
+            <label for="reel-subject-input">Subject / Club Tag</label>
+            <input id="reel-subject-input" type="text" required maxlength="50" placeholder="e.g. DSA or TechClub" />
+          </div>
+        </div>
+        <div class="form-group" id="reel-yt-group">
+          <label for="reel-yt-input">YouTube Shorts URL or ID</label>
+          <input id="reel-yt-input" type="text" placeholder="https://youtube.com/shorts/..." />
+        </div>
+        <div class="form-group hidden" id="reel-ad-image-group">
+          <label for="reel-ad-image-input">Ad Poster Image Link (Drive share link or URL)</label>
+          <input id="reel-ad-image-input" type="url" placeholder="https://drive.google.com/file/d/.../view" />
+        </div>
+        <div class="form-group">
+          <label for="reel-desc-input">Description</label>
+          <textarea id="reel-desc-input" rows="3" maxlength="1000" placeholder="Write description, dates, or quick revision summary..."></textarea>
+        </div>
+        <div id="reel-cta-list-wrap" class="hidden stack-form" style="gap: 8px;">
+          <div class="panel-title-row" style="margin-bottom: 0;">
+            <span class="filter-label" style="margin-bottom: 0;">Platform CTA Buttons (Auto-colored)</span>
+            <button type="button" id="btn-add-reel-cta" class="btn btn-secondary btn-xs">+ Add CTA</button>
+          </div>
+          <div id="reel-cta-inputs-list" class="stack-form" style="gap: 8px;"></div>
+        </div>
+        <button type="submit" id="btn-reel-submit" class="btn btn-primary btn-full">Publish Reel</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Reel Comments Sheet Modal -->
+  <div id="modal-reel-comments" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="reel-comments-title">
+    <div class="modal-sheet modal-sheet-tall comments-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="reel-comments-title">Reel Comments</h3>
+          <p id="reel-comments-subtitle" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-reel-comments" aria-label="Close">&times;</button>
+      </div>
+      <div id="reel-comments-list" class="comments-list"></div>
+      <form id="form-add-reel-comment" class="comment-composer">
+        <input id="reel-comment-input" type="text" required minlength="1" maxlength="500" placeholder="Add a comment on this reel..." autocomplete="off" />
+        <button type="submit" class="btn btn-primary btn-sm">Post</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Same-Day Live Lecture Update Modal (Level 2/3) -->
+  <div id="modal-live-update" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-live-update-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="modal-live-update-title">Post Live Lecture Update</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-live-update" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-live-update" class="stack-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="live-update-batch">Batch</label>
+            <select id="live-update-batch" required>
+              <option value="ALL">ALL</option>
+              <option value="B1">B1</option>
+              <option value="B2">B2</option>
+              <option value="B3">B3</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="live-update-subject">Subject</label>
+            <input id="live-update-subject" type="text" required maxlength="50" placeholder="e.g. DSA" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="live-update-message">Update Message</label>
+          <input id="live-update-message" type="text" required maxlength="120" placeholder="e.g. DSA shifted to B301 / Extra Lab at 4 PM" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Broadcast Live Update</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Full Post Detail Modal (from Search Explore Grid) -->
+  <div id="modal-post-detail" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="post-detail-title">
+    <div class="modal-sheet modal-sheet-tall" style="padding: 12px;">
+      <div class="modal-header" style="margin-bottom: 10px;">
+        <h3 id="post-detail-title">Archived Notice</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-post-detail" aria-label="Close">&times;</button>
+      </div>
+      <div id="post-detail-body"></div>
     </div>
   </div>
 

@@ -1,13 +1,26 @@
 import {
   appState,
+  canWriteToBatch,
   closeModal,
+  DEFAULT_SEARCH_FILTER_LEVELS,
   escapeHtml,
   formatCompactTimeAgo,
   formatCountdown,
   formatLongTimeAgo,
   formatTimeAgo,
+  getActiveSemesterLabel,
+  getAuthorAvatarUrl,
+  getAuthorDisplayIdentity,
+  getCtaPlatformInfo,
   getInitials,
+  getViewingSemesterLabel,
+  hasAuthorityFlag,
+  isActiveAuthorityProfile,
   isAuthorityRole,
+  isLevel2Unlocked,
+  isLevel3Unlocked,
+  isViewingReadOnlySemester,
+  loadAppConfigCache,
   loadProfilesCache,
   openModal,
   resolvePosterFallbackUrl,
@@ -18,13 +31,20 @@ import {
   showToast,
   supabase
 } from './config.js';
-import { openCreateModal } from './admin.js';
+import { switchTab } from './auth.js';
+import { openCreateModal, openLiveUpdateModal, openReelCreateModal, openStoryCreateModal } from './admin.js';
+import { openProfileSavedTab } from './inbox.js';
 
 const VIEWED_INSTANTS_STORAGE_KEY = 'kakshagram_viewed_instants_v1';
+const REEL_LIKES_STORAGE_KEY = 'kakshagram_reel_likes_v1';
+const REEL_COMMENTS_STORAGE_KEY = 'kakshagram_reel_comments_v1';
+const REEL_EXTRAS_STORAGE_KEY = 'kakshagram_reel_extras_v1';
+const ARCHIVED_GRID_PAGE_SIZE = 12;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 let cachedStories = [];
 let cachedPosts = [];
+let cachedArchivedPosts = [];
 let cachedReels = [];
 let cachedBatchTimetable = [];
 let cachedInstants = [];
@@ -41,9 +61,11 @@ let cachedCommentsCountByPost = new Map();
 let cachedAcksByPost = new Map();
 let mySavedPostIds = new Set();
 let activeCommentsPostId = null;
+let activeReelCommentsId = null;
 
 let searchBatchFilter = 'ALL_FILTER';
-let searchSubjectFilter = 'ALL';
+let activeSearchFilterSelections = {}; // { [levelId]: 'ALL' | optionValue }
+let searchGridPage = 1;
 
 /* ==================== STORY & INSTANT VIEWER STATE ==================== */
 
@@ -93,11 +115,68 @@ function isInstantViewed(instantKey) {
 
 /* ==================== PERMISSION & TIME HELPERS ==================== */
 
-function canManageItem(authorId) {
-  const role = appState.profile?.role;
-  if (!role) return false;
-  if (role === 'CR') return true;
-  return isAuthorityRole(role) && authorId === appState.profile.id;
+function canManageItem(authorId, batchId = null, flagName = 'can_post') {
+  if (!appState.profile || !isLevel2Unlocked()) return false;
+  if (!hasAuthorityFlag(flagName)) return false;
+  if (flagName !== 'can_reel' && !canWriteToBatch(batchId)) return false;
+  if (isLevel3Unlocked()) return true;
+  return authorId === appState.profile.id;
+}
+
+function getSavedReelIdsKey() {
+  return `kakshagram_saved_reels_${appState.profile?.id || 'anon'}`;
+}
+
+function getSavedReelIds() {
+  try {
+    const raw = localStorage.getItem(getSavedReelIdsKey());
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function toggleSavedReelLocal(reelId) {
+  const set = getSavedReelIds();
+  let savedNow = false;
+  if (set.has(reelId)) {
+    set.delete(reelId);
+    savedNow = false;
+  } else {
+    set.add(reelId);
+    savedNow = true;
+  }
+  try {
+    localStorage.setItem(getSavedReelIdsKey(), JSON.stringify(Array.from(set)));
+  } catch {
+    // Ignore quota errors
+  }
+  return savedNow;
+}
+
+function getPollConfidentiality(post) {
+  if (appState.appConfig?.poll_visibility_mode) {
+    return appState.appConfig.poll_visibility_mode;
+  }
+  if (post?.poll_options && !Array.isArray(post.poll_options)) {
+    return post.poll_options.confidentiality || 'authorities';
+  }
+  return 'authorities';
+}
+
+function canViewPollVoters(post) {
+  if (!isLevel2Unlocked()) return false;
+  const conf = getPollConfidentiality(post);
+  if (conf === 'anonymous') return false;
+  if (conf === 'cr_only') return appState.profile?.role === 'CR';
+  return true;
+}
+
+function formatRelativeAgo(isoString) {
+  const compact = formatCompactTimeAgo(isoString);
+  if (!compact || compact === 'now') return 'just now';
+  return `${compact} ago`;
 }
 
 function getLocalDateKey(date = new Date()) {
@@ -314,6 +393,72 @@ async function attachProfiles(rows, fkField = null, forceRefresh = false) {
   return rows;
 }
 
+function getLiveLecturePillsHtml() {
+  const now = new Date();
+  const todayKey = getLocalDateKey(now);
+  const myBatchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
+  const pills = [];
+
+  // 1. Same-day Live Lecture Updates (e.g. "DSA shifted to B301")
+  const updates = Array.isArray(appState.appConfig?.live_lecture_updates)
+    ? appState.appConfig.live_lecture_updates
+    : [];
+  updates
+    .filter((u) => u && u.date_key === todayKey && (u.batch_code === 'ALL' || u.batch_code === myBatchCode))
+    .slice(0, 3)
+    .forEach((u) => {
+      pills.push(`
+        <div class="live-instant-chip is-shift" role="listitem">
+          <span>⚡</span>
+          <span>${escapeHtml(u.message)}</span>
+        </div>
+      `);
+    });
+
+  // 2. Current or Next Lecture from today's batch timetable
+  const todayName = DAY_NAMES[now.getDay()];
+  const todaySlots = cachedBatchTimetable.filter((s) => s.day_of_week === todayName);
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+
+  let currentSlot = null;
+  let nextSlot = null;
+  todaySlots.forEach((slot) => {
+    const parts = String(slot.time_slot || '').split(/\s*(?:-|–|to)\s*/i);
+    const startMin = parseTimeStringToMinutes(parts[0]);
+    const endMin = getSlotEndMinutes(slot);
+    if (startMin !== null && endMin !== null && nowMins >= startMin && nowMins < endMin) {
+      currentSlot = slot;
+    } else if (startMin !== null && startMin > nowMins && !nextSlot) {
+      nextSlot = slot;
+    }
+  });
+
+  const targetSlot = currentSlot || nextSlot;
+  if (targetSlot) {
+    const labelPrefix = currentSlot ? 'Now' : 'Next';
+    pills.push(`
+      <div class="live-instant-chip" role="listitem">
+        <span>🕒</span>
+        <span>${labelPrefix}: ${escapeHtml(targetSlot.time_slot)} ${escapeHtml(targetSlot.subject)} • ${escapeHtml(targetSlot.room_no)}</span>
+      </div>
+    `);
+  }
+
+  // 3. Level 2 Quick "+ Live Shift" button
+  if (isLevel2Unlocked()) {
+    pills.push(`
+      <button id="btn-open-live-update" class="story-item" type="button" role="listitem" aria-label="Post Live Lecture Update">
+        <div class="story-ring story-ring-add">
+          <div class="story-avatar">+</div>
+        </div>
+        <span class="story-label">Live Shift</span>
+      </button>
+    `);
+  }
+
+  return pills.join('');
+}
+
 export async function renderInboxInstantsBar(forceRefresh = false) {
   const bar = document.getElementById('inbox-instants-bar');
   if (!bar || !supabase || !appState.profile?.is_approved) return;
@@ -332,7 +477,8 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
           .from('timetable')
           .select('*')
           .eq('batch_id', appState.profile.batch_id)
-          .order('time_slot', { ascending: true })
+          .order('time_slot', { ascending: true }),
+        loadAppConfigCache()
       ]);
 
       if (!postsRes.error && postsRes.data) {
@@ -346,6 +492,23 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
   }
 
   cachedInstants = buildSmartInstants();
+  const livePillsHtml = getLiveLecturePillsHtml();
+  const instantsHtml = renderInstantItemsHtml(cachedInstants);
+
+  if (!livePillsHtml && !instantsHtml) {
+    bar.innerHTML = `
+      <div class="instant-empty-pill" role="status">
+        <span class="instant-empty-dot" aria-hidden="true"></span>
+        <span>No active Instants</span>
+      </div>
+    `;
+    return;
+  }
+
+  bar.innerHTML = livePillsHtml + instantsHtml;
+  document.getElementById('btn-open-live-update')?.addEventListener('click', openLiveUpdateModal);
+  bindInstantRingClicks(bar);
+}
 
   if (!cachedInstants.length) {
     bar.innerHTML = `
@@ -367,58 +530,53 @@ function renderStoriesBar() {
   const bar = document.getElementById('stories-bar');
   if (!bar) return;
 
-  cachedInstants = buildSmartInstants();
-
-  const canPostStory = isAuthorityRole(appState.profile?.role);
-  const myAvatarUrl = sanitizeAvatarUrl(appState.profile?.avatar_url);
+  const canPostStory = isLevel2Unlocked() && hasAuthorityFlag('can_story');
+  const myAvatarUrl = getAuthorAvatarUrl(appState.profile);
   const myInitials = getInitials(appState.profile?.full_name || 'Add');
 
   const addStoryHtml = canPostStory
     ? `
-      <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Add 24h Story">
+      <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Your Story">
         <div class="story-ring story-ring-add">
           <div class="story-avatar">
             ${myAvatarUrl ? `<img src="${escapeHtml(myAvatarUrl)}" alt="Your avatar" />` : escapeHtml(myInitials)}
           </div>
           <span class="story-add-badge" aria-hidden="true">+</span>
         </div>
-        <span class="story-label">Add Story</span>
+        <span class="story-label">Your Story</span>
       </button>
     `
     : '';
 
-  const instantsHtml = renderInstantItemsHtml(cachedInstants);
-
   const storiesHtml = cachedStories
     .map((story, idx) => {
-      const authorRole = story.profiles?.role || 'CR';
-      const avatarUrl = sanitizeAvatarUrl(story.profiles?.avatar_url);
+      const identity = getAuthorDisplayIdentity(story.profiles, appState.appConfig);
+      const avatarUrl = identity.avatarUrl;
+      const ringLabel = identity.roleBadge || 'CR';
 
       return `
-        <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View ${escapeHtml(authorRole)} story">
+        <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View ${escapeHtml(ringLabel)} story">
           <div class="story-ring">
             <div class="story-avatar">
-              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" />` : escapeHtml(authorRole)}
+              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(ringLabel)}" referrerpolicy="no-referrer" />` : escapeHtml(ringLabel)}
             </div>
           </div>
-          <span class="story-label">${escapeHtml(authorRole)}</span>
+          <span class="story-label">${escapeHtml(ringLabel)}</span>
         </button>
       `;
     })
     .join('');
 
-  if (!canPostStory && !cachedInstants.length && !cachedStories.length) {
-    bar.innerHTML = `<div class="stories-empty">No active stories or instants right now.</div>`;
+  if (!canPostStory && !cachedStories.length) {
+    bar.innerHTML = `<div class="stories-empty">No active announcements right now.</div>`;
     return;
   }
 
-  bar.innerHTML = addStoryHtml + instantsHtml + storiesHtml;
+  bar.innerHTML = addStoryHtml + storiesHtml;
 
   document.getElementById('btn-add-story-ring')?.addEventListener('click', () => {
-    openCreateModal('story');
+    openStoryCreateModal();
   });
-
-  bindInstantRingClicks(bar);
 
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -495,10 +653,14 @@ function renderViewerSlide() {
   }
 
   const metaEl = document.getElementById('story-author-meta');
+  const editBtn = document.getElementById('btn-story-edit');
   const deleteBtn = document.getElementById('btn-story-delete');
+  const bottomBarEl = document.getElementById('story-bottom-bar');
 
   if (slide.isInstant) {
-    if (deleteBtn) deleteBtn.classList.add('hidden');
+    editBtn?.classList.add('hidden');
+    deleteBtn?.classList.add('hidden');
+    bottomBarEl?.classList.add('hidden');
 
     if (metaEl) {
       metaEl.innerHTML = `
@@ -570,27 +732,29 @@ function renderViewerSlide() {
       }
     }
   } else {
-    // User-posted Story (CR / ACR / BR)
-    const authorRole = slide.profiles?.role || 'CR';
-    const avatarUrl = sanitizeAvatarUrl(slide.profiles?.avatar_url);
+    // User-posted Announcement Story (CR / ACR / BR / Custom L2)
+    const identity = getAuthorDisplayIdentity(slide.profiles, appState.appConfig);
+    const authorName = identity.displayName;
+    const isVerified = identity.isVerified;
+    const avatarUrl = identity.avatarUrl;
     const posterUrl = resolvePosterImageUrl(slide.image_url);
     const posterFallbackUrl = resolvePosterFallbackUrl(slide.image_url);
-    const driveUrl = sanitizeExternalUrl(slide.drive_url);
-    const ctaUrl = sanitizeExternalUrl(slide.cta_url);
-    const ctaLabel = slide.cta_label || 'Open Link';
+    const canEditStory = canManageItem(slide.author_id, slide.batch_id, 'can_story');
 
-    if (deleteBtn) {
-      deleteBtn.classList.toggle('hidden', !canManageItem(slide.author_id));
-    }
+    editBtn?.classList.toggle('hidden', !canEditStory);
+    deleteBtn?.classList.toggle('hidden', !canEditStory);
 
     if (metaEl) {
       metaEl.innerHTML = `
         <div class="story-header-avatar">
-          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" referrerpolicy="no-referrer" />` : escapeHtml(authorRole)}
+          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorName)}" referrerpolicy="no-referrer" />` : escapeHtml(getInitials(authorName))}
         </div>
         <div class="story-header-text">
-          <strong>${escapeHtml(authorRole)}</strong>
-          <span class="story-header-time">${escapeHtml(formatCompactTimeAgo(slide.created_at))}</span>
+          <strong style="display: inline-flex; align-items: center; gap: 4px;">
+            ${escapeHtml(authorName)}
+            ${isVerified ? VERIFIED_BADGE_SVG : ''}
+          </strong>
+          <span class="story-header-time">${escapeHtml(formatRelativeAgo(slide.created_at))}</span>
         </div>
       `;
     }
@@ -598,33 +762,58 @@ function renderViewerSlide() {
     const bodyEl = document.getElementById('story-viewer-body');
     if (bodyEl) {
       bodyEl.innerHTML = `
-        ${
-          posterUrl
-            ? `<img
-                src="${escapeHtml(posterUrl)}"
-                ${posterFallbackUrl ? `data-fallback="${escapeHtml(posterFallbackUrl)}"` : ''}
-                alt="${escapeHtml(slide.title)}"
-                class="story-poster-preview"
-                referrerpolicy="no-referrer"
-                onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
-              />`
-            : ''
-        }
-        <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
-        <div class="story-viewer-text">${escapeHtml(slide.body)}</div>
-        <div class="post-tags">
+        <div class="story-white-card">
           ${
-            ctaUrl
-              ? `<a class="drive-btn" href="${escapeHtml(ctaUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(ctaLabel)} &rsaquo;</a>`
-              : ''
-          }
-          ${
-            driveUrl
-              ? `<a class="drive-btn" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Open in Drive</a>`
-              : ''
+            posterUrl
+              ? `<img
+                  src="${escapeHtml(posterUrl)}"
+                  ${posterFallbackUrl ? `data-fallback="${escapeHtml(posterFallbackUrl)}"` : ''}
+                  alt="${escapeHtml(slide.title || 'Story announcement')}"
+                  referrerpolicy="no-referrer"
+                  onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
+                />`
+              : `<div class="story-white-text">${escapeHtml(slide.body || slide.title || '')}</div>`
           }
         </div>
+        ${slide.title ? `<div class="story-oneliner">${escapeHtml(slide.title)}</div>` : ''}
       `;
+    }
+
+    if (bottomBarEl) {
+      const likes = cachedLikesByPost.get(slide.id) || [];
+      const isLiked = likes.some((l) => l.user_id === appState.profile?.id);
+      const commentsCount = cachedCommentsCountByPost.get(slide.id) || 0;
+
+      bottomBarEl.classList.remove('hidden');
+      bottomBarEl.innerHTML = `
+        <div class="story-bottom-actions">
+          <button type="button" class="story-action-btn ${isLiked ? 'liked' : ''}" id="btn-story-like" aria-label="Like story">
+            <svg viewBox="0 0 24 24"><path fill="${isLiked ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+            <span>${likes.length}</span>
+          </button>
+          <button type="button" class="story-action-btn" id="btn-story-comment" aria-label="Comment on story">
+            <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
+            <span>${commentsCount}</span>
+          </button>
+          <button type="button" class="story-action-btn" id="btn-story-share" aria-label="Share story to WhatsApp">
+            <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+            <span>Share</span>
+          </button>
+        </div>
+        <span class="pill-badge pill-batch">${escapeHtml(slide.batch_id ? (appState.batchesById[slide.batch_id] || 'ALL') : 'ALL')}</span>
+      `;
+
+      document.getElementById('btn-story-like')?.addEventListener('click', async () => {
+        await togglePostLike(slide.id);
+        renderViewerSlide();
+      });
+      document.getElementById('btn-story-comment')?.addEventListener('click', () => {
+        viewerPaused = true;
+        openCommentsModal(slide.id, cachedStories);
+      });
+      document.getElementById('btn-story-share')?.addEventListener('click', () => {
+        sharePostToWhatsApp(slide);
+      });
     }
   }
 
@@ -854,7 +1043,9 @@ function renderPollHtml(post) {
   const votes = cachedPollVotesByPost.get(post.id) || [];
   const totalVotes = votes.length;
   const myVote = votes.find((v) => v.user_id === appState.profile?.id);
-  const canViewVoters = isAuthorityRole(appState.profile?.role);
+  const showVotersBtn = canViewPollVoters(post);
+  const conf = getPollConfidentiality(post);
+  const confLabel = conf === 'anonymous' ? 'Anonymous poll' : conf === 'cr_only' ? 'CR-only voters' : 'Authority voters';
 
   const countByOption = new Map();
   votes.forEach((v) => {
@@ -885,9 +1076,9 @@ function renderPollHtml(post) {
         })
         .join('')}
       <div class="poll-footer-meta">
-        <span>${totalVotes} vote${totalVotes === 1 ? '' : 's'}${myVote ? ' · Tap an option to change vote' : ''}</span>
+        <span>${totalVotes} vote${totalVotes === 1 ? '' : 's'} · ${escapeHtml(confLabel)}${myVote ? ' · Tap to change' : ''}</span>
         ${
-          canViewVoters
+          showVotersBtn
             ? `<button type="button" class="btn-link-subtle" data-view-voters="${post.id}">View Voters</button>`
             : ''
         }
@@ -940,8 +1131,12 @@ async function handleCastPollVote(postId, optionId) {
 }
 
 async function openPollVotersModal(postId) {
-  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+  if (!supabase) return;
   const post = cachedPosts.find((p) => p.id === postId);
+  if (!post || !canViewPollVoters(post)) {
+    showToast('Voter details are restricted for this poll.', 'error');
+    return;
+  }
   const options = cachedPollOptionsByPost.get(postId) || [];
   if (!post || !options.length) return;
 
@@ -1231,7 +1426,7 @@ async function sharePostToWhatsApp(post) {
 }
 
 async function openAcknowledgementsModal(postId) {
-  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+  if (!supabase || !isLevel2Unlocked()) return;
   const post = cachedPosts.find((p) => p.id === postId);
   if (!post) return;
 
@@ -1358,6 +1553,10 @@ async function fetchAndRenderComments(postId) {
     const comments = await attachProfiles(data || [], 'user_id', true);
     cachedCommentsCountByPost.set(postId, comments.length);
     rerenderVisiblePostContainers();
+    const storyCommentCountEl = document.querySelector('#btn-story-comment span');
+    if (storyCommentCountEl && viewerSlides[viewerIndex]?.id === postId) {
+      storyCommentCountEl.textContent = String(comments.length);
+    }
 
     if (subtitleEl) {
       subtitleEl.textContent = `${comments.length} comment${comments.length === 1 ? '' : 's'}`;
@@ -1374,9 +1573,10 @@ async function fetchAndRenderComments(postId) {
       return;
     }
 
+    const unlocked2 = isLevel2Unlocked();
     const myRole = appState.profile?.role;
-    const canDeleteAny = isAuthorityRole(myRole);
-    const canBlockStudents = myRole === 'CR' || myRole === 'ACR';
+    const canDeleteAny = unlocked2 && hasAuthorityFlag('can_moderate');
+    const canBlockStudents = unlocked2 && (myRole === 'CR' || myRole === 'ACR') && hasAuthorityFlag('can_moderate');
 
     listEl.innerHTML = comments
       .map((c) => {
@@ -1501,6 +1701,69 @@ async function handleAddCommentSubmit(event) {
   }
 }
 
+export async function loadSavedReelsInto(containerEl) {
+  if (!containerEl || !supabase || !appState.profile?.is_approved) return;
+
+  const savedIds = Array.from(getSavedReelIds());
+  if (!savedIds.length) {
+    containerEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">No saved reels yet</div>
+        <p>Tap Save inside any Reel to keep it here for revision.</p>
+      </div>
+    `;
+    return;
+  }
+
+  try {
+    const { data, error } = await supabase
+      .from('reels')
+      .select('*')
+      .in('id', savedIds)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+    const reels = await attachProfiles(data || [], 'author_id');
+    if (!reels.length) {
+      containerEl.innerHTML = '';
+      return;
+    }
+
+    containerEl.innerHTML = `
+      <div class="filter-label" style="margin-bottom: 8px;">Saved Reels (${reels.length})</div>
+      <div class="admin-list">
+        ${reels
+          .map((reel) => {
+            const authorName = reel.profiles?.full_name || 'Authority';
+            const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(reel.youtube_id)}`;
+            return `
+              <div class="result-link-card">
+                <div class="result-link-main">
+                  <div class="result-link-title">${escapeHtml(reel.title)}</div>
+                  <div class="post-subline">#${escapeHtml(reel.subject_tag)} · ${escapeHtml(authorName)}</div>
+                </div>
+                <div class="result-link-actions">
+                  <a class="btn btn-primary btn-xs" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Watch</a>
+                  <button type="button" class="btn btn-secondary btn-xs" data-unsave-reel="${reel.id}">Remove</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+
+    containerEl.querySelectorAll('[data-unsave-reel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        toggleSavedReelLocal(Number(btn.dataset.unsaveReel));
+        loadSavedReelsInto(containerEl);
+      });
+    });
+  } catch (err) {
+    showToast(err.message || 'Could not load saved reels.', 'error');
+  }
+}
+
 export async function loadSavedPostsInto(containerEl) {
   if (!containerEl || !supabase || !appState.profile?.is_approved) return;
 
@@ -1559,17 +1822,19 @@ export async function loadSavedPostsInto(containerEl) {
 /* ==================== NOTICE POST CARD RENDERER ==================== */
 
 function renderPostCardHtml(post) {
-  const authorName = post.profiles?.full_name || 'Class Authority';
-  const authorRole = post.profiles?.role || 'CR';
-  const isVerified = isAuthorityRole(authorRole);
-  const authorAvatar = sanitizeAvatarUrl(post.profiles?.avatar_url);
+  const identity = getAuthorDisplayIdentity(post.profiles, appState.appConfig);
+  const authorName = identity.displayName;
+  const isActiveAuth = identity.isVerified;
+  const subRoleLabel = identity.subRoleLabel;
+  const exBadgeLabel = post.profiles?.ex_role_label || 'Ex-Rep';
+  const authorAvatar = identity.avatarUrl;
   const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
   const posterUrl = resolvePosterImageUrl(post.image_url);
   const posterFallbackUrl = resolvePosterFallbackUrl(post.image_url);
   const ctaUrl = sanitizeExternalUrl(post.cta_url);
   const ctaLabel = post.cta_label || 'Open Link';
-  const editable = canManageItem(post.author_id);
+  const editable = canManageItem(post.author_id, post.batch_id, 'can_post');
 
   const likes = cachedLikesByPost.get(post.id) || [];
   const isLiked = likes.some((l) => l.user_id === appState.profile?.id);
@@ -1577,7 +1842,7 @@ function renderPostCardHtml(post) {
   const acks = cachedAcksByPost.get(post.id) || [];
   const isAcked = acks.some((a) => a.user_id === appState.profile?.id);
   const isSaved = mySavedPostIds.has(post.id);
-  const canViewAcks = isAuthorityRole(appState.profile?.role);
+  const canViewAcks = isLevel2Unlocked();
 
   const ctaBarHtml = (attached) =>
     ctaUrl
@@ -1599,9 +1864,9 @@ function renderPostCardHtml(post) {
           <div class="post-author-meta">
             <div class="post-author-line">
               <span class="author-name">${escapeHtml(authorName)}</span>
-              ${isVerified ? VERIFIED_BADGE_SVG : ''}
+              ${isActiveAuth ? VERIFIED_BADGE_SVG : `<span class="ex-rep-badge">${escapeHtml(exBadgeLabel)}</span>`}
             </div>
-            <div class="post-subline">${escapeHtml(authorRole)} • ${escapeHtml(post.subject_tag)}</div>
+            <div class="post-subline">${escapeHtml(subRoleLabel)} • ${escapeHtml(post.subject_tag)}</div>
           </div>
         </div>
         <div class="post-badges-right">
@@ -1613,6 +1878,23 @@ function renderPostCardHtml(post) {
           <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
         </div>
       </div>
+
+      ${
+        post.title || post.deadline_at
+          ? `<div class="post-white-panel">
+              ${post.title ? `<div class="post-white-panel-title">${escapeHtml(post.title)}</div>` : ''}
+              <div class="post-white-panel-meta">
+                <span>#${escapeHtml(post.subject_tag || 'General')}</span>
+                <span>• Batch ${escapeHtml(batchCode)}</span>
+                ${
+                  post.deadline_at
+                    ? `<span>• Due ${escapeHtml(new Date(post.deadline_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>`
+                    : ''
+                }
+              </div>
+            </div>`
+          : ''
+      }
 
       ${
         posterUrl
@@ -1696,7 +1978,7 @@ function renderPostCardHtml(post) {
             : ''
         }
 
-        <div class="post-timestamp">${escapeHtml(formatLongTimeAgo(post.created_at))}</div>
+        <div class="post-timestamp">${escapeHtml(formatRelativeAgo(post.created_at))}</div>
 
         ${
           editable
@@ -1845,23 +2127,44 @@ export async function loadHomeFeed() {
     if (tasksRes.error) throw tasksRes.error;
     if (myCompRes.error) throw myCompRes.error;
 
-    cachedStories = storiesRes.data || [];
-    cachedPosts = postsRes.data || [];
+    const nowMs = Date.now();
+    const targetSem = getViewingSemesterLabel();
+    const showAllBatches = isLevel2Unlocked();
+
+    const matchesVisibility = (item, filterExpiredDeadline = false) => {
+      if (item.is_archived && !isViewingReadOnlySemester()) return false;
+      if (item.semester && item.semester !== targetSem) return false;
+      if (filterExpiredDeadline && item.deadline_at && new Date(item.deadline_at).getTime() <= nowMs) {
+        return false;
+      }
+      if (!showAllBatches) {
+        return item.batch_id === null || item.batch_id === myBatchId;
+      }
+      return true;
+    };
+
+    cachedStories = (storiesRes.data || []).filter((s) => matchesVisibility(s, false));
+    cachedPosts = (postsRes.data || []).filter((p) => matchesVisibility(p, true));
     await attachProfiles([...cachedStories, ...cachedPosts]);
     cachedBatchTimetable = timetableRes.data || [];
-    cachedHomeTrackers = tasksRes.data || [];
+    cachedHomeTrackers = (tasksRes.data || []).filter((t) => !t.semester || t.semester === targetSem);
     myCompletedTaskIds = new Set((myCompRes.data || []).map((c) => c.task_id));
     hasLoadedInstantsData = true;
 
-    const postIds = cachedPosts.map((p) => p.id);
-    await Promise.all([loadPollsForPosts(postIds), loadPostInteractions(postIds)]);
+    const interactionPostIds = Array.from(
+      new Set([...cachedStories.map((s) => s.id), ...cachedPosts.map((p) => p.id)])
+    );
+    await Promise.all([
+      loadPollsForPosts(cachedPosts.map((p) => p.id)),
+      loadPostInteractions(interactionPostIds)
+    ]);
 
     renderStoriesBar();
     renderHomeTrackersSection();
 
     if (!feedList) return;
     if (!cachedPosts.length) {
-      const canCreateNotice = isAuthorityRole(appState.profile?.role);
+      const canCreateNotice = isLevel2Unlocked() && hasAuthorityFlag('can_post');
       feedList.innerHTML = `
         <div class="empty-state">
           <div class="empty-state-icon" aria-hidden="true">
@@ -1889,12 +2192,153 @@ export async function loadHomeFeed() {
   }
 }
 
-/* ==================== REELS FEED LOADER ==================== */
+/* ==================== REELS FEED LOADER (YT REELS + CLUB ADS) ==================== */
+
+function readStorageJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeStorageJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function getReelLikesMap() {
+  return readStorageJson(REEL_LIKES_STORAGE_KEY, {});
+}
+
+function getReelCommentsMap() {
+  return readStorageJson(REEL_COMMENTS_STORAGE_KEY, {});
+}
+
+function getReelExtrasMap() {
+  return readStorageJson(REEL_EXTRAS_STORAGE_KEY, {});
+}
+
+function shareReelToWhatsApp(reel) {
+  if (!reel) return;
+  const identity = getAuthorDisplayIdentity(reel.profiles, appState.appConfig);
+  const link =
+    reel.item_type === 'ad'
+      ? (reel.cta_links?.[0]?.url || sanitizeExternalUrl(reel.image_url) || window.location.href)
+      : `https://youtube.com/shorts/${reel.youtube_id}`;
+  const text = `*${reel.title}*\nBy ${identity.displayName} (${identity.roleBadge}) · #${reel.subject_tag}\n\n${reel.description || ''}\n\n${link}`.trim();
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(text)}`;
+  if (!window.open(waUrl, '_blank', 'noopener,noreferrer')) {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    showToast('Reel share link copied!', 'success');
+  }
+}
+
+function openReelCommentsModal(reelId) {
+  const reel = cachedReels.find((r) => r.id === reelId);
+  if (!reel) return;
+  activeReelCommentsId = reelId;
+  const titleEl = document.getElementById('reel-comments-title');
+  if (titleEl) titleEl.textContent = reel.title || 'Reel Comments';
+  renderReelCommentsList(reelId);
+  openModal('modal-reel-comments');
+}
+
+function renderReelCommentsList(reelId) {
+  const listEl = document.getElementById('reel-comments-list');
+  const subEl = document.getElementById('reel-comments-subtitle');
+  const map = getReelCommentsMap();
+  const comments = Array.isArray(map[String(reelId)]) ? map[String(reelId)] : [];
+
+  if (subEl) subEl.textContent = `${comments.length} comment${comments.length === 1 ? '' : 's'}`;
+  if (!listEl) return;
+
+  if (!comments.length) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">No comments yet</div>
+        <p>Be the first to comment on this reel.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const canMod = isLevel2Unlocked() && hasAuthorityFlag('can_moderate');
+  listEl.innerHTML = comments
+    .map(
+      (c, idx) => `
+      <div class="comment-row">
+        <div class="comment-left">
+          <div class="avatar-circle" style="width:28px;height:28px;font-size:10px;">${escapeHtml(getInitials(c.author_name || 'S'))}</div>
+          <div class="comment-body-wrap">
+            <div class="post-author-line">
+              <span class="author-name" style="font-size:12.5px;">${escapeHtml(c.author_name)}</span>
+              <span class="post-subline">${escapeHtml(formatCompactTimeAgo(c.created_at))}</span>
+            </div>
+            <p class="comment-text">${escapeHtml(c.text)}</p>
+          </div>
+        </div>
+        ${
+          canMod || c.user_id === appState.profile?.id
+            ? `<button type="button" class="btn btn-danger btn-xs" data-del-reel-comment="${idx}">Delete</button>`
+            : ''
+        }
+      </div>
+    `
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-del-reel-comment]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.delReelComment);
+      const nextMap = getReelCommentsMap();
+      const arr = Array.isArray(nextMap[String(reelId)]) ? nextMap[String(reelId)] : [];
+      arr.splice(idx, 1);
+      nextMap[String(reelId)] = arr;
+      writeStorageJson(REEL_COMMENTS_STORAGE_KEY, nextMap);
+      renderReelCommentsList(reelId);
+      const slideCountEl = document.querySelector(`[data-reel-comment-count="${reelId}"]`);
+      if (slideCountEl) slideCountEl.textContent = String(arr.length);
+    });
+  });
+}
+
+function addCommentToReel(reelId, text) {
+  if (!text || !appState.profile) return;
+  if (appState.profile.is_blocked) {
+    showToast('You are blocked from commenting by a class representative.', 'error');
+    return;
+  }
+  const map = getReelCommentsMap();
+  const key = String(reelId);
+  const arr = Array.isArray(map[key]) ? map[key] : [];
+  arr.push({
+    user_id: appState.profile.id,
+    author_name: appState.profile.full_name || 'Student',
+    text,
+    created_at: new Date().toISOString()
+  });
+  map[key] = arr;
+  writeStorageJson(REEL_COMMENTS_STORAGE_KEY, map);
+
+  const slideCountEl = document.querySelector(`[data-reel-comment-count="${reelId}"]`);
+  if (slideCountEl) slideCountEl.textContent = String(arr.length);
+  if (activeReelCommentsId === reelId) renderReelCommentsList(reelId);
+  showToast('Comment added!', 'success');
+}
 
 export async function loadReelsFeed() {
   if (!supabase || !appState.profile?.is_approved) return;
 
   const container = document.getElementById('reels-container');
+  const reelsCreateBtn = document.getElementById('btn-reels-create');
+  if (reelsCreateBtn) {
+    reelsCreateBtn.classList.toggle('hidden', !(isLevel2Unlocked() && hasAuthorityFlag('can_reel')));
+  }
   if (!container) return;
 
   try {
@@ -1905,61 +2349,199 @@ export async function loadReelsFeed() {
       .limit(40);
 
     if (error) throw error;
-    cachedReels = await attachProfiles(data || [], 'author_id');
+
+    const extrasMap = getReelExtrasMap();
+    const targetSem = getViewingSemesterLabel();
+    const rawRows = (data || [])
+      .map((r) => ({ ...(extrasMap[String(r.id)] || {}), ...r }))
+      .filter((r) => (!r.is_archived || isViewingReadOnlySemester()) && (!r.semester || r.semester === targetSem));
+
+    cachedReels = await attachProfiles(rawRows, 'author_id');
 
     if (!cachedReels.length) {
       container.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-state-title">No Reels published yet</div>
-          <p>Unlisted YouTube Shorts uploaded by your CR, ACR, or BR for quick revision will show up here.</p>
+        <div class="empty-state" style="margin: 80px 16px;">
+          <div class="empty-state-title">No Reels or Club Ads yet</div>
+          <p>Short revision reels and club event ads uploaded by your authorities will appear here.</p>
         </div>
       `;
       return;
     }
 
+    const savedReelSet = getSavedReelIds();
+    const likesMap = getReelLikesMap();
+    const commentsMap = getReelCommentsMap();
+
     container.innerHTML = cachedReels
       .map((reel) => {
-        const authorName = reel.profiles?.full_name || 'Authority';
-        const authorRole = reel.profiles?.role || 'CR';
-        const editable = canManageItem(reel.author_id);
+        const identity = getAuthorDisplayIdentity(reel.profiles, appState.appConfig);
+        const editable = canManageItem(reel.author_id, null, 'can_reel');
+        const isSavedReel = savedReelSet.has(reel.id);
+        const isAd = reel.item_type === 'ad' || reel.youtube_id === 'AD';
 
-        return `
-          <article class="reel-slide" data-reel-id="${reel.id}">
-            <iframe
+        const reelLikes = Array.isArray(likesMap[String(reel.id)]) ? likesMap[String(reel.id)] : [];
+        const isLiked = reelLikes.includes(appState.profile?.id);
+        const reelComments = Array.isArray(commentsMap[String(reel.id)]) ? commentsMap[String(reel.id)] : [];
+
+        const posterUrl = resolvePosterImageUrl(reel.image_url);
+        const posterFallback = resolvePosterFallbackUrl(reel.image_url);
+        const ctaLinks = Array.isArray(reel.cta_links) ? reel.cta_links : [];
+
+        const mediaHtml = isAd
+          ? `<img
+              class="reel-ad-poster"
+              src="${escapeHtml(posterUrl)}"
+              ${posterFallback ? `data-fallback="${escapeHtml(posterFallback)}"` : ''}
+              alt="${escapeHtml(reel.title)}"
+              referrerpolicy="no-referrer"
+              onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}"
+            />`
+          : `<iframe
               class="reel-frame"
               src="https://www.youtube.com/embed/${escapeHtml(reel.youtube_id)}?rel=0&playsinline=1"
               title="${escapeHtml(reel.title)}"
               loading="lazy"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowfullscreen
-            ></iframe>
+            ></iframe>`;
+
+        const ctasHtml =
+          isAd && ctaLinks.length
+            ? `<div class="reel-cta-stack">
+                ${ctaLinks
+                  .map((c) => {
+                    const safe = sanitizeExternalUrl(c.url);
+                    if (!safe) return '';
+                    const { cssClass } = getCtaPlatformInfo(safe);
+                    return `<a class="reel-cta-pill ${cssClass}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.label || 'Open')} &rsaquo;</a>`;
+                  })
+                  .join('')}
+              </div>`
+            : '';
+
+        return `
+          <article class="reel-slide" data-reel-id="${reel.id}">
+            ${mediaHtml}
+
+            <div class="reel-right-actions">
+              <button type="button" class="reel-rail-btn ${isLiked ? 'liked' : ''}" data-like-reel="${reel.id}" aria-label="Like reel">
+                <svg viewBox="0 0 24 24"><path fill="${isLiked ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+                <span data-reel-like-count="${reel.id}">${reelLikes.length}</span>
+              </button>
+
+              <button type="button" class="reel-rail-btn" data-comment-reel="${reel.id}" aria-label="Comments">
+                <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
+                <span data-reel-comment-count="${reel.id}">${reelComments.length}</span>
+              </button>
+
+              <button type="button" class="reel-rail-btn" data-share-reel="${reel.id}" aria-label="Share to WhatsApp">
+                <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+                <span>Share</span>
+              </button>
+
+              <button type="button" class="reel-rail-btn ${isSavedReel ? 'saved' : ''}" data-save-reel="${reel.id}" aria-label="Save reel">
+                <svg viewBox="0 0 24 24"><path fill="${isSavedReel ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>
+                <span>${isSavedReel ? 'Saved' : 'Save'}</span>
+              </button>
+            </div>
+
             <div class="reel-overlay">
               <div class="reel-overlay-interactive">
-                <div>
+                <div class="post-tags">
                   <span class="pill-badge pill-subject">#${escapeHtml(reel.subject_tag)}</span>
-                  <div class="reel-title">${escapeHtml(reel.title)}</div>
-                  <div class="reel-meta">${escapeHtml(authorName)} (${escapeHtml(authorRole)}) · ${escapeHtml(formatTimeAgo(reel.created_at))}</div>
+                  ${isAd ? `<span class="pill-badge pill-accent">Club Ad</span>` : ''}
+                  ${
+                    editable
+                      ? `<button type="button" class="btn btn-secondary btn-xs" data-edit-reel="${reel.id}">Edit</button>
+                         <button type="button" class="btn btn-danger btn-xs" data-delete-reel="${reel.id}">Delete</button>`
+                      : ''
+                  }
                 </div>
-                ${
-                  editable
-                    ? `<div class="post-tags">
-                        <button type="button" class="btn btn-secondary btn-xs" data-edit-reel="${reel.id}">Edit</button>
-                        <button type="button" class="btn btn-danger btn-xs" data-delete-reel="${reel.id}">Delete</button>
-                      </div>`
-                    : ''
-                }
+                <div class="reel-title">${escapeHtml(reel.title)}</div>
+                <div class="reel-meta" style="display:flex;align-items:center;gap:4px;">
+                  <span>${escapeHtml(identity.displayName)} (${escapeHtml(identity.roleBadge)})</span>
+                  ${identity.isVerified ? VERIFIED_BADGE_SVG : ''}
+                  <span>· ${escapeHtml(formatTimeAgo(reel.created_at))}</span>
+                </div>
+                ${reel.description ? `<div class="reel-desc">${escapeHtml(reel.description)}</div>` : ''}
+                ${ctasHtml}
               </div>
+
+              <form class="reel-inline-comment-form" data-inline-reel-comment="${reel.id}">
+                <input type="text" maxlength="300" placeholder="Add a comment..." autocomplete="off" />
+                <button type="submit" class="btn btn-primary btn-xs">Post</button>
+              </form>
             </div>
           </article>
         `;
       })
       .join('');
 
+    container.querySelectorAll('[data-like-reel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.likeReel);
+        const map = getReelLikesMap();
+        const key = String(id);
+        const list = Array.isArray(map[key]) ? map[key] : [];
+        const uid = appState.profile?.id;
+        const idx = list.indexOf(uid);
+        if (idx >= 0) {
+          list.splice(idx, 1);
+          btn.classList.remove('liked');
+        } else if (uid) {
+          list.push(uid);
+          btn.classList.add('liked');
+        }
+        map[key] = list;
+        writeStorageJson(REEL_LIKES_STORAGE_KEY, map);
+        const countEl = btn.querySelector(`[data-reel-like-count="${id}"]`);
+        if (countEl) countEl.textContent = String(list.length);
+        const pathEl = btn.querySelector('path');
+        if (pathEl) pathEl.setAttribute('fill', idx < 0 ? 'currentColor' : 'none');
+      });
+    });
+
+    container.querySelectorAll('[data-comment-reel]').forEach((btn) => {
+      btn.addEventListener('click', () => openReelCommentsModal(Number(btn.dataset.commentReel)));
+    });
+
+    container.querySelectorAll('[data-share-reel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const reel = cachedReels.find((r) => r.id === Number(btn.dataset.shareReel));
+        if (reel) shareReelToWhatsApp(reel);
+      });
+    });
+
+    container.querySelectorAll('[data-inline-reel-comment]').forEach((form) => {
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const id = Number(form.dataset.inlineReelComment);
+        const inp = form.querySelector('input');
+        const txt = (inp?.value || '').trim();
+        if (!txt) return;
+        addCommentToReel(id, txt);
+        if (inp) inp.value = '';
+      });
+    });
+
+    container.querySelectorAll('[data-save-reel]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = Number(btn.dataset.saveReel);
+        const nowSaved = toggleSavedReelLocal(id);
+        btn.classList.toggle('saved', nowSaved);
+        const label = btn.querySelector('span');
+        if (label) label.textContent = nowSaved ? 'Saved' : 'Save';
+        const pathEl = btn.querySelector('path');
+        if (pathEl) pathEl.setAttribute('fill', nowSaved ? 'currentColor' : 'none');
+        showToast(nowSaved ? 'Reel saved to Profile!' : 'Reel removed from Saved.', nowSaved ? 'success' : 'info');
+      });
+    });
+
     container.querySelectorAll('[data-edit-reel]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = Number(btn.dataset.editReel);
         const reel = cachedReels.find((r) => r.id === id);
-        if (reel) openCreateModal('reel', reel);
+        if (reel) openReelCreateModal(reel);
       });
     });
 
@@ -1985,110 +2567,111 @@ export async function loadReelsFeed() {
   }
 }
 
-/* ==================== SEARCH TAB & UPCOMING DEADLINES ==================== */
+/* ==================== SEARCH TAB (ARCHIVED & EXPIRED 12-TILE EXPLORE GRID) ==================== */
 
-function renderUpcomingDeadlines(emptyQuery) {
-  const section = document.getElementById('search-deadlines-section');
-  const listEl = document.getElementById('search-deadlines-list');
-  if (!section || !listEl) return;
+function getConfiguredSearchFilterLevels() {
+  const raw = appState.appConfig?.search_filter_levels;
+  return Array.isArray(raw) && raw.length ? raw : DEFAULT_SEARCH_FILTER_LEVELS;
+}
 
-  if (!emptyQuery) {
-    section.classList.add('hidden');
-    return;
-  }
+function renderSearchFilterLevels() {
+  const container = document.getElementById('search-filter-levels-container');
+  const batchGroup = document.getElementById('search-batch-filter-group');
+  const editFiltersBtn = document.getElementById('btn-search-edit-filters');
+  if (batchGroup) batchGroup.classList.toggle('hidden', !isLevel2Unlocked());
+  if (editFiltersBtn) editFiltersBtn.classList.toggle('hidden', !isLevel3Unlocked());
+  if (!container) return;
 
-  const nowMs = Date.now();
-  const upcoming = cachedPosts
-    .filter((p) => p.deadline_at && new Date(p.deadline_at).getTime() >= nowMs)
-    .sort((a, b) => new Date(a.deadline_at).getTime() - new Date(b.deadline_at).getTime());
+  const levels = getConfiguredSearchFilterLevels();
+  const subjectsFromPosts = Array.from(
+    new Set(cachedArchivedPosts.map((p) => p.subject_tag).filter(Boolean))
+  ).sort((a, b) => a.localeCompare(b));
 
-  section.classList.remove('hidden');
+  container.innerHTML = levels
+    .map((lvl) => {
+      const id = lvl.id || lvl.key || lvl.name;
+      const selected = activeSearchFilterSelections[id] || 'ALL';
+      const opts =
+        id === 'subject'
+          ? Array.from(new Set([...(lvl.options || []), ...subjectsFromPosts]))
+          : lvl.options || [];
 
-  if (!upcoming.length) {
-    listEl.innerHTML = `<div class="muted-text" style="padding: 6px 2px;">No upcoming deadlines right now.</div>`;
-    return;
-  }
-
-  listEl.innerHTML = upcoming
-    .map((post) => {
-      const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
-      const linkUrl = sanitizeExternalUrl(post.cta_url) || sanitizeExternalUrl(post.drive_url);
-      const dueStr = new Date(post.deadline_at).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-
+      const chips = ['ALL', ...opts];
       return `
-        <article class="deadline-card">
-          <div class="deadline-card-top">
-            <span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>
-            <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
+        <div class="filter-group">
+          <span class="filter-label">${escapeHtml(lvl.name)}</span>
+          <div class="chip-row">
+            ${chips
+              .map(
+                (opt) => `
+              <button type="button" class="chip ${selected === opt ? 'active' : ''}" data-filter-lvl="${escapeHtml(id)}" data-filter-val="${escapeHtml(opt)}">
+                ${opt === 'ALL' ? `All ${escapeHtml(lvl.name)}` : id === 'subject' ? `#${escapeHtml(opt)}` : escapeHtml(opt)}
+              </button>
+            `
+              )
+              .join('')}
           </div>
-          <div class="deadline-card-title">${escapeHtml(post.title)}</div>
-          <div class="post-subline">Due: ${escapeHtml(dueStr)} · #${escapeHtml(post.subject_tag)}</div>
-          ${
-            linkUrl
-              ? `<div class="deadline-card-meta">
-                  <a class="drive-btn" href="${escapeHtml(linkUrl)}" target="_blank" rel="noopener noreferrer">
-                    <span>${escapeHtml(post.cta_label || 'Open Submission')}</span>
-                  </a>
-                </div>`
-              : ''
-          }
-        </article>
+        </div>
       `;
     })
     .join('');
-}
 
-function renderSubjectChips() {
-  const container = document.getElementById('search-subject-chips');
-  if (!container) return;
-
-  const subjects = Array.from(
-    new Set(cachedPosts.map((p) => p.subject_tag).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b));
-
-  const chips = ['ALL', ...subjects];
-  container.innerHTML = chips
-    .map(
-      (subj) => `
-      <button type="button" class="chip ${searchSubjectFilter === subj ? 'active' : ''}" data-subject-filter="${escapeHtml(subj)}">
-        ${subj === 'ALL' ? 'All Subjects' : '#' + escapeHtml(subj)}
-      </button>
-    `
-    )
-    .join('');
-
-  container.querySelectorAll('[data-subject-filter]').forEach((btn) => {
+  container.querySelectorAll('[data-filter-lvl]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      searchSubjectFilter = btn.dataset.subjectFilter;
-      renderSubjectChips();
+      activeSearchFilterSelections[btn.dataset.filterLvl] = btn.dataset.filterVal;
+      searchGridPage = 1;
+      renderSearchFilterLevels();
       renderSearchResults();
     });
   });
 }
 
+async function openArchivedPostModal(postId) {
+  const post = cachedArchivedPosts.find((p) => p.id === postId);
+  if (!post) return;
+  const bodyEl = document.getElementById('post-detail-body');
+  const titleEl = document.getElementById('post-detail-title');
+  if (titleEl) titleEl.textContent = post.title || 'Archived Notice';
+  openModal('modal-post-detail');
+  if (!bodyEl) return;
+
+  await Promise.all([loadPollsForPosts([post.id]), loadPostInteractions([post.id])]);
+  bodyEl.innerHTML = renderPostCardHtml(post);
+  bindPostCardActions(bodyEl, [post]);
+}
+
 function renderSearchResults() {
-  const container = document.getElementById('search-results-list');
+  const gridEl = document.getElementById('search-archive-grid');
+  const pagerEl = document.getElementById('search-grid-pagination');
   const queryInput = document.getElementById('search-query-input');
-  if (!container) return;
+  if (!gridEl) return;
 
   const q = (queryInput?.value || '').trim().toLowerCase();
-  renderUpcomingDeadlines(q.length === 0);
+  const levels = getConfiguredSearchFilterLevels();
+  const showAllBatches = isLevel2Unlocked();
+  const myBatchId = appState.profile?.batch_id;
 
-  const filtered = cachedPosts.filter((post) => {
+  const filtered = cachedArchivedPosts.filter((post) => {
     const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
-    if (searchBatchFilter !== 'ALL_FILTER' && batchCode !== searchBatchFilter && batchCode !== 'ALL') {
+    if (!showAllBatches) {
+      if (post.batch_id !== null && post.batch_id !== myBatchId) return false;
+    } else if (searchBatchFilter !== 'ALL_FILTER' && batchCode !== searchBatchFilter && batchCode !== 'ALL') {
       return false;
     }
-    if (searchSubjectFilter !== 'ALL' && post.subject_tag !== searchSubjectFilter) {
-      return false;
-    }
-    if (!q) return true;
 
+    for (const lvl of levels) {
+      const id = lvl.id || lvl.key || lvl.name;
+      const val = activeSearchFilterSelections[id];
+      if (!val || val === 'ALL') continue;
+      if (id === 'subject') {
+        if (post.subject_tag !== val) return false;
+      } else {
+        const blob = `${post.title || ''} ${post.body || ''} ${post.subject_tag || ''} ${post.cta_label || ''}`.toLowerCase();
+        if (!blob.includes(val.toLowerCase())) return false;
+      }
+    }
+
+    if (!q) return true;
     const haystack = [
       post.title,
       post.body,
@@ -2105,27 +2688,103 @@ function renderSearchResults() {
   });
 
   if (!filtered.length) {
-    container.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-state-title">No matching resources</div>
-        <p>Try clearing a batch/subject chip or searching a different keyword.</p>
+    gridEl.innerHTML = `
+      <div class="empty-state" style="grid-column: 1 / -1;">
+        <div class="empty-state-title">No archived or expired posts</div>
+        <p>Expired deadlines and archived semester notices will appear here in a 12-tile Explore grid.</p>
       </div>
     `;
+    pagerEl?.classList.add('hidden');
     return;
   }
 
-  container.innerHTML = filtered.map(renderPostCardHtml).join('');
-  bindPostCardActions(container, filtered);
+  const totalPages = Math.max(1, Math.ceil(filtered.length / ARCHIVED_GRID_PAGE_SIZE));
+  if (searchGridPage > totalPages) searchGridPage = totalPages;
+  const startIdx = (searchGridPage - 1) * ARCHIVED_GRID_PAGE_SIZE;
+  const pageItems = filtered.slice(startIdx, startIdx + ARCHIVED_GRID_PAGE_SIZE);
+
+  gridEl.innerHTML = pageItems
+    .map((post) => {
+      const posterUrl = resolvePosterImageUrl(post.image_url);
+      const posterFallback = resolvePosterFallbackUrl(post.image_url);
+      const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
+
+      return `
+        <button type="button" class="explore-tile" data-explore-post="${post.id}" aria-label="${escapeHtml(post.title || 'Archived notice')}">
+          ${
+            posterUrl
+              ? `<img
+                  src="${escapeHtml(posterUrl)}"
+                  ${posterFallback ? `data-fallback="${escapeHtml(posterFallback)}"` : ''}
+                  alt="${escapeHtml(post.title || 'Notice')}"
+                  loading="lazy"
+                  referrerpolicy="no-referrer"
+                  onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
+                />`
+              : `<div class="explore-tile-text-card">
+                  <span class="explore-tile-subject">#${escapeHtml(post.subject_tag || 'Notice')}</span>
+                  <span class="explore-tile-title">${escapeHtml(post.title || post.body || 'Notice')}</span>
+                </div>`
+          }
+          <span class="explore-tile-badge">${escapeHtml(batchCode)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  gridEl.querySelectorAll('[data-explore-post]').forEach((btn) => {
+    btn.addEventListener('click', () => openArchivedPostModal(Number(btn.dataset.explorePost)));
+  });
+
+  if (pagerEl) {
+    if (totalPages <= 1) {
+      pagerEl.classList.add('hidden');
+    } else {
+      pagerEl.classList.remove('hidden');
+      pagerEl.innerHTML = `
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-grid-prev" ${searchGridPage <= 1 ? 'disabled' : ''}>&lsaquo; Prev</button>
+        <span class="muted-text" style="font-size: 12px;">Page ${searchGridPage} of ${totalPages} (${filtered.length})</span>
+        <button type="button" class="btn btn-secondary btn-xs" id="btn-grid-next" ${searchGridPage >= totalPages ? 'disabled' : ''}>Next &rsaquo;</button>
+      `;
+      document.getElementById('btn-grid-prev')?.addEventListener('click', () => {
+        if (searchGridPage > 1) {
+          searchGridPage -= 1;
+          renderSearchResults();
+        }
+      });
+      document.getElementById('btn-grid-next')?.addEventListener('click', () => {
+        if (searchGridPage < totalPages) {
+          searchGridPage += 1;
+          renderSearchResults();
+        }
+      });
+    }
+  }
 }
 
 export async function loadSearchCatalog() {
   if (!supabase || !appState.profile?.is_approved) return;
 
-  if (!cachedPosts.length) {
-    await loadHomeFeed();
+  try {
+    await loadAppConfigCache();
+    const { data, error } = await supabase
+      .from('posts')
+      .select('*')
+      .eq('is_story', false)
+      .order('created_at', { ascending: false })
+      .limit(240);
+
+    if (error) throw error;
+    const nowMs = Date.now();
+    const archiveOrExpired = (data || []).filter(
+      (p) => Boolean(p.is_archived) || (p.deadline_at && new Date(p.deadline_at).getTime() <= nowMs)
+    );
+    cachedArchivedPosts = await attachProfiles(archiveOrExpired);
+    renderSearchFilterLevels();
+    renderSearchResults();
+  } catch (err) {
+    showToast(err.message || 'Failed to load archived posts.', 'error');
   }
-  renderSubjectChips();
-  renderSearchResults();
 }
 
 /* ==================== MODULE INIT ==================== */
@@ -2134,7 +2793,7 @@ export function initFeedModule() {
   const stage = document.getElementById('story-stage');
   if (stage) {
     const isInteractiveTarget = (target) =>
-      Boolean(target.closest('button, a, .story-top-chrome'));
+      Boolean(target.closest('button, a, .story-top-chrome, .story-bottom-bar'));
 
     stage.addEventListener('pointerdown', (event) => {
       if (isInteractiveTarget(event.target)) return;
@@ -2172,6 +2831,13 @@ export function initFeedModule() {
     }
   });
 
+  document.getElementById('btn-story-edit')?.addEventListener('click', () => {
+    const story = viewerSlides[viewerIndex];
+    if (!story || story.isInstant) return;
+    closeModal('modal-story');
+    openStoryCreateModal(story);
+  });
+
   document.getElementById('btn-story-delete')?.addEventListener('click', async () => {
     const story = viewerSlides[viewerIndex];
     if (!story || story.isInstant || !supabase) return;
@@ -2191,12 +2857,29 @@ export function initFeedModule() {
     }
   });
 
-  document.getElementById('search-query-input')?.addEventListener('input', renderSearchResults);
+  document.getElementById('btn-reels-back')?.addEventListener('click', () => switchTab('home'));
+  document.getElementById('btn-search-saved')?.addEventListener('click', openProfileSavedTab);
+
+  document.getElementById('form-add-reel-comment')?.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!activeReelCommentsId) return;
+    const inp = document.getElementById('reel-comment-input');
+    const txt = (inp?.value || '').trim();
+    if (!txt) return;
+    addCommentToReel(activeReelCommentsId, txt);
+    if (inp) inp.value = '';
+  });
+
+  document.getElementById('search-query-input')?.addEventListener('input', () => {
+    searchGridPage = 1;
+    renderSearchResults();
+  });
   document.getElementById('form-add-comment')?.addEventListener('submit', handleAddCommentSubmit);
 
   document.querySelectorAll('#search-batch-chips [data-batch-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       searchBatchFilter = btn.dataset.batchFilter;
+      searchGridPage = 1;
       document.querySelectorAll('#search-batch-chips [data-batch-filter]').forEach((el) => {
         el.classList.toggle('active', el.dataset.batchFilter === searchBatchFilter);
       });

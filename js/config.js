@@ -11,6 +11,48 @@ export const SHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/YOUR_APPS_S
 
 export const ALLOWED_EMAIL_DOMAIN = '@vit.edu';
 
+export const ACCESS_TIER_STORAGE_KEY = 'kakshagram_access_tier';
+export const ACTIVE_SEMESTER_STORAGE_KEY = 'active_semester';
+export const APP_CONFIG_FALLBACK_KEY = 'kakshagram_app_config_cache';
+
+export const DEFAULT_SEARCH_FILTER_LEVELS = [
+  { id: 'subject', name: 'Subject', key: 'subject', options: [] },
+  {
+    id: 'category',
+    name: 'Category',
+    key: 'category',
+    options: ['Assignment', 'Study Material', 'Project', 'Other']
+  }
+];
+
+function createDefaultAppConfig() {
+  let localSem = 'SY-Sem4';
+  try {
+    localSem = localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
+  } catch {
+    // Ignore
+  }
+  return {
+    id: null,
+    active_semester: localSem,
+    semesters_list: [localSem],
+    custom_role_enabled: false,
+    custom_role_user_id: null,
+    custom_role_short_code: 'REP',
+    custom_role_full_title: 'Special Representative',
+    custom_role_label: 'Custom Rep',
+    custom_role_public_identity: true,
+    poll_visibility_mode: 'authorities',
+    faculty_directory: [],
+    semester_plan_url: '',
+    format_links: [],
+    test_result_links: [],
+    search_filter_levels: DEFAULT_SEARCH_FILTER_LEVELS.map((l) => ({ ...l, options: [...l.options] })),
+    live_lecture_updates: [],
+    _mode: 'row'
+  };
+}
+
 export const appState = {
   session: null,
   user: null,
@@ -18,6 +60,10 @@ export const appState = {
   batchesByCode: {},
   batchesById: {},
   profilesById: {},
+  appConfig: createDefaultAppConfig(),
+  hasLoadedAppConfig: false,
+  accessTier: 1,
+  viewingSemester: null,
   activeTab: 'home',
   loadedTabs: new Set()
 };
@@ -237,6 +283,350 @@ export function extractYouTubeId(input) {
 
 export function isAuthorityRole(role) {
   return role === 'CR' || role === 'ACR' || role === 'BR';
+}
+
+export function getActiveSemesterLabel() {
+  if (appState.appConfig?.active_semester) {
+    return appState.appConfig.active_semester;
+  }
+  try {
+    return localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
+  } catch {
+    return 'SY-Sem4';
+  }
+}
+
+export function setActiveSemesterLabel(label) {
+  if (appState.appConfig) {
+    appState.appConfig.active_semester = label;
+    const list = Array.isArray(appState.appConfig.semesters_list) ? appState.appConfig.semesters_list : [];
+    if (label && !list.includes(label)) {
+      appState.appConfig.semesters_list = [label, ...list];
+    }
+  }
+  try {
+    localStorage.setItem(ACTIVE_SEMESTER_STORAGE_KEY, label);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function getViewingSemesterLabel() {
+  return appState.viewingSemester || getActiveSemesterLabel();
+}
+
+export function setViewingSemesterLabel(label) {
+  const active = getActiveSemesterLabel();
+  appState.viewingSemester = !label || label === active ? null : label;
+}
+
+export function isViewingReadOnlySemester() {
+  return Boolean(appState.viewingSemester && appState.viewingSemester !== getActiveSemesterLabel());
+}
+
+export function getAvailableSemesters() {
+  const active = getActiveSemesterLabel();
+  const raw = Array.isArray(appState.appConfig?.semesters_list) ? appState.appConfig.semesters_list : [];
+  const merged = Array.from(new Set([active, ...raw].filter(Boolean)));
+  return merged;
+}
+
+export function getStoredAccessTier() {
+  try {
+    const val = Number(sessionStorage.getItem(ACCESS_TIER_STORAGE_KEY) || '1');
+    return val === 2 || val === 3 ? val : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function setStoredAccessTier(tier) {
+  const safeTier = tier === 2 || tier === 3 ? tier : 1;
+  appState.accessTier = safeTier;
+  try {
+    if (safeTier === 1) {
+      sessionStorage.removeItem(ACCESS_TIER_STORAGE_KEY);
+    } else {
+      sessionStorage.setItem(ACCESS_TIER_STORAGE_KEY, String(safeTier));
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+export function isCustomRoleHolder(profile = appState.profile, appConfig = appState.appConfig) {
+  if (!profile || !appConfig?.custom_role_enabled || !appConfig?.custom_role_user_id) {
+    return false;
+  }
+  return appConfig.custom_role_user_id === profile.id;
+}
+
+export function isLevel2Eligible(profile = appState.profile, appConfig = appState.appConfig) {
+  if (!profile) return false;
+  return isAuthorityRole(profile.role) || isCustomRoleHolder(profile, appConfig);
+}
+
+export function isLevel2Unlocked() {
+  return appState.accessTier >= 2 && isLevel2Eligible(appState.profile, appState.appConfig);
+}
+
+export function isLevel3Unlocked() {
+  return appState.accessTier === 3 && appState.profile?.role === 'CR';
+}
+
+export function hasAuthorityFlag(flagName) {
+  if (isLevel3Unlocked()) return true;
+  if (!isLevel2Unlocked()) return false;
+  return Boolean(appState.profile?.[flagName]);
+}
+
+export function parseAllowedBatches(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((v) => String(v).trim().toUpperCase()).filter(Boolean);
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw
+      .split(',')
+      .map((v) => v.trim().toUpperCase())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+export function getAllowedBatchesForWrite() {
+  if (isLevel3Unlocked()) return ['ALL', 'B1', 'B2', 'B3'];
+  if (!isLevel2Unlocked()) return [];
+  const list = parseAllowedBatches(appState.profile?.allowed_batches);
+  if (list.includes('ALL')) return ['ALL', 'B1', 'B2', 'B3'];
+  return list;
+}
+
+export function canWriteToBatch(batchId) {
+  if (isLevel3Unlocked()) return true;
+  if (!isLevel2Unlocked()) return false;
+  const allowed = getAllowedBatchesForWrite();
+  const code = batchId ? (appState.batchesById[batchId] || '') : 'ALL';
+  return allowed.includes('ALL') || (code && allowed.includes(code));
+}
+
+export function isActiveAuthorityProfile(authorProfile, appConfig = appState.appConfig) {
+  if (!authorProfile) return false;
+  return isAuthorityRole(authorProfile.role) || isCustomRoleHolder(authorProfile, appConfig);
+}
+
+export function getAuthorAvatarUrl(authorProfile) {
+  if (!authorProfile) return '';
+  return sanitizeAvatarUrl(authorProfile.authority_avatar_url) || sanitizeAvatarUrl(authorProfile.avatar_url);
+}
+
+export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.appConfig) {
+  const customActive = isCustomRoleHolder(authorProfile, appConfig) && !isAuthorityRole(authorProfile?.role);
+  const shortCode = appConfig?.custom_role_short_code || appConfig?.custom_role_label || 'REP';
+  const fullTitle = appConfig?.custom_role_full_title || shortCode;
+  const publicIdentity = appConfig?.custom_role_public_identity !== false;
+
+  if (customActive && !publicIdentity) {
+    return {
+      displayName: fullTitle,
+      roleBadge: shortCode,
+      subRoleLabel: fullTitle,
+      isVerified: true,
+      hidePersonalIdentity: true,
+      avatarUrl: ''
+    };
+  }
+
+  const activeAuth = isActiveAuthorityProfile(authorProfile, appConfig);
+  const exLabel = authorProfile?.ex_role_label || 'Ex-Rep';
+  const roleLabel = customActive
+    ? shortCode
+    : activeAuth
+    ? authorProfile?.role || 'CR'
+    : exLabel;
+
+  return {
+    displayName: authorProfile?.full_name || 'Class Authority',
+    roleBadge: roleLabel,
+    subRoleLabel: customActive ? fullTitle : activeAuth ? authorProfile?.role || 'CR' : exLabel,
+    isVerified: activeAuth,
+    hidePersonalIdentity: false,
+    avatarUrl: getAuthorAvatarUrl(authorProfile)
+  };
+}
+
+export function getCtaPlatformInfo(rawUrl) {
+  const lower = String(rawUrl || '').toLowerCase();
+  if (lower.includes('chat.whatsapp.com') || lower.includes('wa.me') || lower.includes('whatsapp.com')) {
+    return { platform: 'WhatsApp', cssClass: 'cta-btn-whatsapp' };
+  }
+  if (lower.includes('instagram.com') || lower.includes('instagr.am')) {
+    return { platform: 'Instagram', cssClass: 'cta-btn-instagram' };
+  }
+  if (lower.includes('linkedin.com') || lower.includes('lnkd.in')) {
+    return { platform: 'LinkedIn', cssClass: 'cta-btn-linkedin' };
+  }
+  if (lower.includes('facebook.com') || lower.includes('fb.com') || lower.includes('fb.me')) {
+    return { platform: 'Facebook', cssClass: 'cta-btn-facebook' };
+  }
+  return { platform: 'Link', cssClass: 'cta-btn-kakshagram' };
+}
+
+function parseJsonConfigVal(raw, fallback) {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw === 'object') return raw;
+  try {
+    return JSON.parse(String(raw));
+  } catch {
+    return fallback;
+  }
+}
+
+function parseBoolConfigVal(raw, fallback) {
+  if (typeof raw === 'boolean') return raw;
+  if (raw === 'true' || raw === '1' || raw === 1) return true;
+  if (raw === 'false' || raw === '0' || raw === 0) return false;
+  return fallback;
+}
+
+function readLocalAppConfigOverlay() {
+  try {
+    const raw = localStorage.getItem(APP_CONFIG_FALLBACK_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLocalAppConfigOverlay(patch) {
+  try {
+    const prev = readLocalAppConfigOverlay();
+    localStorage.setItem(APP_CONFIG_FALLBACK_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export async function loadAppConfigCache(forceRefresh = false) {
+  if (!supabase) return appState.appConfig;
+  if (!forceRefresh && appState.hasLoadedAppConfig) {
+    return appState.appConfig;
+  }
+
+  try {
+    const { data, error } = await supabase.from('app_config').select('*');
+    if (error) {
+      console.warn('app_config read warning:', error.message);
+      return appState.appConfig;
+    }
+
+    const rows = data || [];
+    const config = createDefaultAppConfig();
+    const overlay = readLocalAppConfigOverlay();
+    Object.assign(config, overlay);
+
+    if (rows.length > 0 && Object.prototype.hasOwnProperty.call(rows[0], 'key')) {
+      config._mode = 'kv';
+      rows.forEach((r) => {
+        const k = r.key;
+        const v = r.value;
+        if (k === 'active_semester' && v) config.active_semester = String(v);
+        if (k === 'semesters_list') config.semesters_list = parseJsonConfigVal(v, config.semesters_list);
+        if (k === 'custom_role_enabled') config.custom_role_enabled = parseBoolConfigVal(v, false);
+        if (k === 'custom_role_user_id') config.custom_role_user_id = v || null;
+        if (k === 'custom_role_short_code') config.custom_role_short_code = v || 'REP';
+        if (k === 'custom_role_full_title') config.custom_role_full_title = v || 'Special Representative';
+        if (k === 'custom_role_label') config.custom_role_label = v || config.custom_role_short_code || 'Custom Rep';
+        if (k === 'custom_role_public_identity') config.custom_role_public_identity = parseBoolConfigVal(v, true);
+        if (k === 'poll_visibility_mode' && v) config.poll_visibility_mode = String(v);
+        if (k === 'faculty_directory') config.faculty_directory = parseJsonConfigVal(v, []);
+        if (k === 'semester_plan_url') config.semester_plan_url = v || '';
+        if (k === 'format_links') config.format_links = parseJsonConfigVal(v, []);
+        if (k === 'test_result_links') config.test_result_links = parseJsonConfigVal(v, []);
+        if (k === 'search_filter_levels') config.search_filter_levels = parseJsonConfigVal(v, config.search_filter_levels);
+        if (k === 'live_lecture_updates') config.live_lecture_updates = parseJsonConfigVal(v, []);
+      });
+    } else if (rows.length > 0) {
+      const row = rows[0];
+      config.id = row.id ?? 1;
+      if (row.active_semester) config.active_semester = row.active_semester;
+      if (row.semesters_list !== undefined) config.semesters_list = parseJsonConfigVal(row.semesters_list, config.semesters_list);
+      if (row.custom_role_enabled !== undefined) config.custom_role_enabled = parseBoolConfigVal(row.custom_role_enabled, false);
+      if (row.custom_role_user_id !== undefined) config.custom_role_user_id = row.custom_role_user_id || null;
+      if (row.custom_role_short_code) config.custom_role_short_code = row.custom_role_short_code;
+      if (row.custom_role_full_title) config.custom_role_full_title = row.custom_role_full_title;
+      if (row.custom_role_label) config.custom_role_label = row.custom_role_label;
+      if (row.custom_role_public_identity !== undefined) {
+        config.custom_role_public_identity = parseBoolConfigVal(row.custom_role_public_identity, true);
+      }
+      if (row.poll_visibility_mode) config.poll_visibility_mode = row.poll_visibility_mode;
+      if (row.faculty_directory !== undefined) config.faculty_directory = parseJsonConfigVal(row.faculty_directory, []);
+      if (row.semester_plan_url !== undefined) config.semester_plan_url = row.semester_plan_url || '';
+      if (row.format_links !== undefined) config.format_links = parseJsonConfigVal(row.format_links, []);
+      if (row.test_result_links !== undefined) config.test_result_links = parseJsonConfigVal(row.test_result_links, []);
+      if (row.search_filter_levels !== undefined) {
+        config.search_filter_levels = parseJsonConfigVal(row.search_filter_levels, config.search_filter_levels);
+      }
+      if (row.live_lecture_updates !== undefined) {
+        config.live_lecture_updates = parseJsonConfigVal(row.live_lecture_updates, []);
+      }
+    }
+
+    if (config.active_semester) {
+      try {
+        localStorage.setItem(ACTIVE_SEMESTER_STORAGE_KEY, config.active_semester);
+      } catch {
+        // Ignore
+      }
+    }
+
+    appState.appConfig = config;
+    appState.hasLoadedAppConfig = true;
+  } catch (err) {
+    console.warn('app_config fetch failed:', err);
+  }
+  return appState.appConfig;
+}
+
+export async function saveAppConfigFields(patch) {
+  if (!supabase) return;
+  const cfg = appState.appConfig;
+  writeLocalAppConfigOverlay(patch);
+
+  if (cfg._mode === 'kv') {
+    const entries = Object.entries(patch).map(([key, value]) => ({
+      key,
+      value: typeof value === 'string' || typeof value === 'boolean' || value === null
+        ? (typeof value === 'boolean' ? String(value) : value)
+        : JSON.stringify(value)
+    }));
+    const { error } = await supabase.from('app_config').upsert(entries, { onConflict: 'key' });
+    if (error) throw error;
+  } else {
+    let remaining = { ...patch };
+    for (let attempt = 0; attempt < 6 && Object.keys(remaining).length > 0; attempt += 1) {
+      let res;
+      if (cfg.id !== null && cfg.id !== undefined) {
+        res = await supabase.from('app_config').update(remaining).eq('id', cfg.id);
+      } else {
+        res = await supabase.from('app_config').insert(remaining).select('*').single();
+        if (!res.error && res.data?.id) cfg.id = res.data.id;
+      }
+
+      if (!res.error) break;
+      const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+      if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(remaining, missingCol[1])) {
+        delete remaining[missingCol[1]];
+        continue;
+      }
+      throw res.error;
+    }
+  }
+
+  Object.assign(appState.appConfig, patch);
+  if (patch.active_semester) {
+    setActiveSemesterLabel(patch.active_semester);
+  }
+  appState.hasLoadedAppConfig = true;
 }
 
 export async function loadBatchesCache() {

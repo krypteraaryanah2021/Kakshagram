@@ -5,12 +5,19 @@ import {
   closeModal,
   escapeHtml,
   getInitials,
-  isAuthorityRole,
+  getStoredAccessTier,
+  hasAuthorityFlag,
+  isLevel2Eligible,
+  isLevel2Unlocked,
+  isLevel3Unlocked,
   isSheetWebhookConfigured,
   isSupabaseConfigured,
+  loadAppConfigCache,
   loadBatchesCache,
+  openModal,
   sanitizeAvatarUrl,
   setLoading,
+  setStoredAccessTier,
   showToast,
   supabase
 } from './config.js';
@@ -72,6 +79,8 @@ export async function handleLogout() {
   setLoading(true);
   try {
     await supabase.auth.signOut();
+    setStoredAccessTier(1);
+    appState.viewingSemester = null;
     appState.session = null;
     appState.user = null;
     appState.profile = null;
@@ -138,7 +147,7 @@ async function handleSession(session) {
 
   setLoading(true);
   try {
-    await loadBatchesCache();
+    await Promise.all([loadBatchesCache(), loadAppConfigCache()]);
     const profile = await fetchOwnProfile(session.user.id);
 
     if (!profile) {
@@ -158,9 +167,20 @@ async function handleSession(session) {
     appState.profile = profile;
 
     if (!profile.is_approved) {
+      setStoredAccessTier(1);
       renderPendingSummary(profile);
       showView('view-pending');
       return;
+    }
+
+    // Validate restored tier from sessionStorage (defaults to Level 1 for everyone)
+    const storedTier = getStoredAccessTier();
+    if (storedTier >= 3 && profile.role === 'CR') {
+      setStoredAccessTier(3);
+    } else if (storedTier >= 2 && isLevel2Eligible(profile, appState.appConfig)) {
+      setStoredAccessTier(2);
+    } else {
+      setStoredAccessTier(1);
     }
 
     await enterApprovedApp();
@@ -257,30 +277,176 @@ async function handleOnboardingSubmit(event) {
 
 /* ==================== APPROVED APP SHELL & NAVIGATION ==================== */
 
+function syncTierControlsVisibility() {
+  const tier2Btn = document.getElementById('btn-profile-level2-unlock');
+  const tierPill = document.getElementById('profile-tier-pill');
+  const chatTier3Btn = document.getElementById('btn-chat-level3-unlock');
+
+  const eligible2 = isLevel2Eligible(appState.profile, appState.appConfig);
+  const unlocked2 = isLevel2Unlocked();
+  const unlocked3 = isLevel3Unlocked();
+
+  if (tier2Btn) {
+    tier2Btn.classList.toggle('hidden', !eligible2 || unlocked2);
+  }
+
+  if (tierPill) {
+    if (unlocked2) {
+      tierPill.textContent = unlocked3 ? 'Level 3 · Lock to Level 1' : 'Level 2 · Lock to Level 1';
+      tierPill.classList.toggle('tier-3', unlocked3);
+      tierPill.classList.remove('hidden');
+    } else {
+      tierPill.classList.add('hidden');
+    }
+  }
+
+  if (chatTier3Btn) {
+    chatTier3Btn.classList.toggle('hidden', appState.profile?.role !== 'CR');
+    chatTier3Btn.title = unlocked3 ? 'Open CR Master Control (Level 3)' : 'Unlock Level 3 (CR Superpowers)';
+  }
+
+  const reelsCreateBtn = document.getElementById('btn-reels-create');
+  if (reelsCreateBtn) {
+    reelsCreateBtn.classList.toggle('hidden', !(unlocked2 && hasAuthorityFlag('can_reel')));
+  }
+
+  const searchEditFiltersBtn = document.getElementById('btn-search-edit-filters');
+  if (searchEditFiltersBtn) {
+    searchEditFiltersBtn.classList.toggle('hidden', !unlocked3);
+  }
+}
+
+export async function lockToLevel1() {
+  setStoredAccessTier(1);
+  await refreshAccessLevelUI();
+  showToast('Locked to Level 1 (Student View).', 'info');
+}
+
+export function openTierUnlockModal(targetTier = 2) {
+  if (!appState.profile) return;
+
+  if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
+    showToast('Level 2 is restricted to active CR, ACR, BR, or designated custom authorities.', 'error');
+    return;
+  }
+
+  if (targetTier === 3 && appState.profile.role !== 'CR') {
+    showToast('Level 3 Master Control is restricted to CR.', 'error');
+    return;
+  }
+
+  const targetInput = document.getElementById('tier-auth-target');
+  const titleEl = document.getElementById('tier-auth-title');
+  const subEl = document.getElementById('tier-auth-subtitle');
+  const passInput = document.getElementById('tier-auth-password');
+
+  if (targetInput) targetInput.value = String(targetTier);
+  if (titleEl) {
+    titleEl.textContent = targetTier === 3 ? 'Unlock Level 3 (CR Superpowers)' : 'Unlock Level 2 (Authority Mode)';
+  }
+  if (subEl) {
+    subEl.textContent =
+      targetTier === 3
+        ? 'Enter Level 3 CR master password to access all controls.'
+        : 'Enter Level 2 authority password to unlock posting & batch tools.';
+  }
+  if (passInput) passInput.value = '';
+
+  openModal('modal-tier-auth');
+  setTimeout(() => passInput?.focus(), 60);
+}
+
+async function handleTierAuthSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !appState.profile) return;
+
+  const targetTier = Number(document.getElementById('tier-auth-target')?.value || 2);
+  const password = document.getElementById('tier-auth-password')?.value || '';
+
+  if (targetTier === 3 && appState.profile.role !== 'CR') {
+    showToast('Level 3 is restricted to CR.', 'error');
+    return;
+  }
+  if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
+    showToast('Your account is not eligible for Level 2.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const { data, error } = await supabase.rpc('verify_tier_password', {
+      p_tier: targetTier,
+      p_password: password
+    });
+    if (error) throw error;
+
+    if (!data) {
+      showToast('Incorrect tier password.', 'error');
+      return;
+    }
+
+    setStoredAccessTier(targetTier);
+    closeModal('modal-tier-auth');
+    await refreshAccessLevelUI();
+    showToast(`Level ${targetTier} unlocked for this session.`, 'success');
+
+    if (targetTier === 3) {
+      await openAdminModal();
+    }
+  } catch (err) {
+    showToast(err.message || 'Password verification failed.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+export async function refreshAccessLevelUI() {
+  renderHeaderActions();
+  syncTierControlsVisibility();
+  appState.loadedTabs.clear();
+  await switchTab(appState.activeTab || 'home');
+  await refreshPendingApprovalBadge();
+}
+
 function renderHeaderActions() {
   const leftContainer = document.getElementById('header-left');
   const rightContainer = document.getElementById('header-actions');
   if (!leftContainer || !rightContainer || !appState.profile) return;
 
-  if (isAuthorityRole(appState.profile.role)) {
-    leftContainer.innerHTML = `
-      <button id="btn-header-create" class="header-icon-btn" type="button" title="Create Post, Story, or Reel" aria-label="Create Content">
+  if (isLevel2Unlocked()) {
+    const canCreatePostOrReel = hasAuthorityFlag('can_post') || hasAuthorityFlag('can_reel');
+    leftContainer.innerHTML = canCreatePostOrReel
+      ? `
+      <button id="btn-header-create" class="header-icon-btn" type="button" title="Create Post, Poll, or Reel" aria-label="Create Content">
         <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
       </button>
-    `;
+    `
+      : `<div class="header-spacer" aria-hidden="true"></div>`;
+
+    const unlocked3 = isLevel3Unlocked();
     rightContainer.innerHTML = `
-      <button id="btn-header-admin" class="header-icon-btn" type="button" title="Approvals & Directory" aria-label="Approvals and Directory">
-        <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
-        <span id="admin-pending-dot" class="badge-dot hidden"></span>
+      <button id="btn-header-lock-tier" class="tier-lock-pill ${unlocked3 ? 'tier-3' : ''}" type="button" title="Lock back to Level 1 Student View">
+        ${unlocked3 ? 'L3' : 'L2'} &middot; Lock
       </button>
+      ${
+        unlocked3
+          ? `<button id="btn-header-admin" class="header-icon-btn" type="button" title="CR Master Control" aria-label="CR Master Control">
+              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+              <span id="admin-pending-dot" class="badge-dot hidden"></span>
+            </button>`
+          : ''
+      }
     `;
 
-    document.getElementById('btn-header-create').addEventListener('click', () => openCreateModal('post'));
-    document.getElementById('btn-header-admin').addEventListener('click', () => openAdminModal());
+    document.getElementById('btn-header-create')?.addEventListener('click', () => {
+      openCreateModal(hasAuthorityFlag('can_post') ? 'post' : 'reel');
+    });
+    document.getElementById('btn-header-lock-tier')?.addEventListener('click', lockToLevel1);
+    document.getElementById('btn-header-admin')?.addEventListener('click', () => openAdminModal());
   } else {
     leftContainer.innerHTML = `<div class="header-spacer" aria-hidden="true"></div>`;
     rightContainer.innerHTML = `
-      <div class="k-logo-badge" title="Kakshagram Verified Student">
+      <div class="k-logo-badge" title="Kakshagram Student View (Level 1)">
         <div class="k-logo-badge-inner">K</div>
       </div>
     `;
@@ -309,6 +475,8 @@ export function renderBottomNavAvatar() {
 export async function switchTab(tabName) {
   appState.activeTab = tabName;
 
+  document.querySelector('.top-header')?.classList.toggle('hidden', tabName === 'reels');
+
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -332,6 +500,7 @@ export async function switchTab(tabName) {
 async function enterApprovedApp() {
   showView('view-app');
   renderHeaderActions();
+  syncTierControlsVisibility();
   renderBottomNavAvatar();
   await switchTab('home');
   await refreshPendingApprovalBadge();
@@ -344,6 +513,7 @@ function bindGlobalListeners() {
   document.getElementById('form-onboarding')?.addEventListener('submit', handleOnboardingSubmit);
   document.getElementById('btn-onboard-logout')?.addEventListener('click', handleLogout);
   document.getElementById('btn-pending-logout')?.addEventListener('click', handleLogout);
+  document.getElementById('form-tier-auth')?.addEventListener('submit', handleTierAuthSubmit);
 
   document.getElementById('btn-refresh-approval')?.addEventListener('click', async () => {
     if (!appState.user) return;
@@ -418,6 +588,7 @@ async function bootstrap() {
 
   supabase.auth.onAuthStateChange((event, session) => {
     if (event === 'SIGNED_OUT') {
+      setStoredAccessTier(1);
       appState.session = null;
       appState.user = null;
       appState.profile = null;

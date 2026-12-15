@@ -2,23 +2,47 @@ import {
   appState,
   escapeHtml,
   formatTimeAgo,
+  getActiveSemesterLabel,
+  getAvailableSemesters,
   getInitials,
+  getViewingSemesterLabel,
   isAuthorityRole,
+  isCustomRoleHolder,
+  isLevel2Eligible,
+  isLevel2Unlocked,
+  isLevel3Unlocked,
+  isViewingReadOnlySemester,
+  loadAppConfigCache,
   loadProfilesCache,
+  openModal,
   sanitizeAvatarUrl,
+  sanitizeExternalUrl,
+  saveAppConfigFields,
   setLoading,
+  setViewingSemesterLabel,
   showToast,
   supabase
 } from './config.js';
-import { handleLogout, renderBottomNavAvatar } from './auth.js';
-import { openTimetableModal } from './admin.js';
-import { renderInboxInstantsBar, loadSavedPostsInto } from './feed.js';
+import {
+  handleLogout,
+  lockToLevel1,
+  openTierUnlockModal,
+  renderBottomNavAvatar,
+  switchTab
+} from './auth.js';
+import { openAdminModal, openTimetableModal } from './admin.js';
+import {
+  renderInboxInstantsBar,
+  loadSavedPostsInto,
+  loadSavedReelsInto
+} from './feed.js';
 
 let authorityTaskFilter = 'all';
 let inboxMode = 'authority'; // 'authority' | 'student'
 let selectedTtBatch = 'B1';
 let selectedTtDay = getDefaultWeekday();
 let profileSubTab = 'timetable'; // 'timetable' | 'saved'
+let activeChatResourceTab = ''; // '' | 'faculty' | 'sem_plan' | 'formats'
 
 function getDefaultWeekday() {
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -28,6 +52,13 @@ function getDefaultWeekday() {
 
 /* ==================== INBOX / PROBLEM BOX ==================== */
 
+function formatBucketStatusLabel(status) {
+  if (status === 'open') return 'Pending';
+  if (status === 'in_progress') return 'Processing';
+  if (status === 'resolved') return 'Completed';
+  return String(status || 'Pending');
+}
+
 function renderStudentTasks(tasks) {
   const listEl = document.getElementById('student-tasks-list');
   if (!listEl) return;
@@ -35,8 +66,8 @@ function renderStudentTasks(tasks) {
   if (!tasks.length) {
     listEl.innerHTML = `
       <div class="empty-state">
-        <div class="empty-state-title">No queries submitted</div>
-        <p>Need help from your CR, ACR, or BR? Submit a query above.</p>
+        <div class="empty-state-title">No helpdesk messages yet</div>
+        <p>Start a 1-on-1 message with your CR, ACR, or Batch Rep above.</p>
       </div>
     `;
     return;
@@ -45,12 +76,12 @@ function renderStudentTasks(tasks) {
   listEl.innerHTML = tasks
     .map(
       (task) => `
-      <article class="task-card">
+      <article class="chat-bubble-card">
         <div class="task-top">
           <span class="pill-badge pill-role-${escapeHtml(task.target_role)}">To: ${escapeHtml(task.target_role)}</span>
-          <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(task.status.replace('_', ' '))}</span>
+          <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
         </div>
-        <p class="task-problem">${escapeHtml(task.problem_text)}</p>
+        <p class="task-problem" style="margin-top: 6px;">${escapeHtml(task.problem_text)}</p>
         <div class="task-footer">
           <span class="post-subline">Batch ${escapeHtml(task.batches?.batch_code || appState.batchesById[task.batch_id] || '')} · ${escapeHtml(formatTimeAgo(task.created_at))}</span>
         </div>
@@ -72,8 +103,8 @@ function renderAuthorityTasks(tasks) {
   if (!filtered.length) {
     listEl.innerHTML = `
       <div class="empty-state">
-        <div class="empty-state-title">No matching tasks</div>
-        <p>Student queries assigned to your role will appear here.</p>
+        <div class="empty-state-title">Bucket List clear</div>
+        <p>Student helpdesk messages assigned to your role will appear here.</p>
       </div>
     `;
     return;
@@ -82,6 +113,7 @@ function renderAuthorityTasks(tasks) {
   listEl.innerHTML = filtered
     .map((task) => {
       const studentName = task.profiles?.full_name || 'Student';
+      const studentEmail = task.profiles?.email || '';
       const studentPrn = task.profiles?.prn || '';
       const studentRoll = task.profiles?.roll_no || '';
       const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || '';
@@ -94,11 +126,11 @@ function renderAuthorityTasks(tasks) {
               <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
               <span class="pill-badge pill-role-${escapeHtml(task.target_role)}">${escapeHtml(task.target_role)}</span>
             </div>
-            <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(task.status.replace('_', ' '))}</span>
+            <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
           </div>
 
-          <div class="post-subline" style="margin-bottom: 8px;">
-            PRN: ${escapeHtml(studentPrn)} · Roll: ${escapeHtml(studentRoll)} · ${escapeHtml(formatTimeAgo(task.created_at))}
+          <div class="post-subline" style="margin-bottom: 6px;">
+            Roll: ${escapeHtml(studentRoll)} · PRN: ${escapeHtml(studentPrn)}${studentEmail ? ` · ${escapeHtml(studentEmail)}` : ''} · ${escapeHtml(formatTimeAgo(task.created_at))}
           </div>
 
           <p class="task-problem">${escapeHtml(task.problem_text)}</p>
@@ -107,12 +139,12 @@ function renderAuthorityTasks(tasks) {
             <div class="post-tags">
               ${
                 task.status === 'open'
-                  ? `<button type="button" class="btn btn-secondary btn-xs" data-task-status="in_progress" data-id="${task.id}">Mark In Progress</button>`
+                  ? `<button type="button" class="btn btn-secondary btn-xs" data-task-status="in_progress" data-id="${task.id}">Mark Processing</button>`
                   : ''
               }
               ${
                 task.status !== 'resolved'
-                  ? `<button type="button" class="btn btn-success btn-xs" data-task-status="resolved" data-id="${task.id}">Mark Resolved</button>`
+                  ? `<button type="button" class="btn btn-success btn-xs" data-task-status="resolved" data-id="${task.id}">Mark Completed</button>`
                   : `<span class="muted-text">Completed</span>`
               }
             </div>
@@ -152,7 +184,7 @@ async function updateTaskStatus(taskId, status) {
 
 function updateInboxModeUI() {
   const role = appState.profile?.role;
-  const authority = isAuthorityRole(role);
+  const authority = isLevel2Unlocked() && isAuthorityRole(role);
 
   const switcher = document.getElementById('inbox-role-switcher');
   const authSection = document.getElementById('inbox-authority-section');
@@ -174,14 +206,139 @@ function updateInboxModeUI() {
   });
 }
 
+function renderChatSemesterControls() {
+  const selectEl = document.getElementById('chat-semester-select');
+  const readonlyBanner = document.getElementById('chat-readonly-banner');
+  const submitBtn = document.getElementById('btn-submit-task');
+  const problemInput = document.getElementById('task-problem-text');
+
+  const active = getActiveSemesterLabel();
+  const viewing = getViewingSemesterLabel();
+  const semesters = getAvailableSemesters();
+  const readOnly = isViewingReadOnlySemester();
+
+  if (selectEl) {
+    selectEl.innerHTML = semesters
+      .map((sem) => {
+        const suffix = sem === active ? ' (Active)' : ' (Archive)';
+        return `<option value="${escapeHtml(sem)}" ${sem === viewing ? 'selected' : ''}>${escapeHtml(sem + suffix)}</option>`;
+      })
+      .join('');
+  }
+
+  readonlyBanner?.classList.toggle('hidden', !readOnly);
+  if (submitBtn) submitBtn.disabled = readOnly;
+  if (problemInput) problemInput.disabled = readOnly;
+}
+
+function renderChatResourceResults() {
+  const resultsEl = document.getElementById('chat-resource-results');
+  const searchInput = document.getElementById('chat-resource-search');
+  if (!resultsEl) return;
+
+  const q = (searchInput?.value || '').trim().toLowerCase();
+  const cfg = appState.appConfig || {};
+  const faculty = Array.isArray(cfg.faculty_directory) ? cfg.faculty_directory : [];
+  const formats = Array.isArray(cfg.format_links) ? cfg.format_links : [];
+  const semPlanUrl = sanitizeExternalUrl(cfg.semester_plan_url);
+
+  document.querySelectorAll('#chat-resource-chips [data-chat-res]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.chatRes === activeChatResourceTab);
+  });
+
+  if (!q && !activeChatResourceTab) {
+    resultsEl.classList.add('hidden');
+    resultsEl.innerHTML = '';
+    return;
+  }
+
+  const cards = [];
+
+  if (!activeChatResourceTab || activeChatResourceTab === 'sem_plan') {
+    if (!q || 'semester plan timetable pdf schedule'.includes(q)) {
+      cards.push(
+        semPlanUrl
+          ? `<div class="result-link-card">
+              <div class="result-link-main">
+                <div class="result-link-title">Semester Plan &amp; Timetable PDF</div>
+                <div class="post-subline">Official Class Schedule</div>
+              </div>
+              <a class="btn btn-primary btn-xs" href="${escapeHtml(semPlanUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open PDF</a>
+            </div>`
+          : activeChatResourceTab === 'sem_plan'
+          ? `<div class="muted-text" style="font-size:12px;">Semester Plan PDF not uploaded by CR yet.</div>`
+          : ''
+      );
+    }
+  }
+
+  if (!activeChatResourceTab || activeChatResourceTab === 'faculty') {
+    const matchedFaculty = faculty.filter((f) => {
+      if (!q) return true;
+      return `${f.name} ${f.subject} ${f.mobile} ${f.email}`.toLowerCase().includes(q);
+    });
+    matchedFaculty.forEach((f) => {
+      cards.push(`
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(f.name)} · ${escapeHtml(f.subject)}</div>
+            <div class="post-subline">${escapeHtml(f.mobile || 'No mobile')} · ${escapeHtml(f.email || 'No email')}</div>
+          </div>
+          <div class="result-link-actions">
+            ${f.mobile ? `<a class="btn btn-secondary btn-xs" href="tel:${escapeHtml(f.mobile)}" style="text-decoration:none;">Call</a>` : ''}
+            ${f.email ? `<a class="btn btn-primary btn-xs" href="mailto:${escapeHtml(f.email)}" style="text-decoration:none;">Mail</a>` : ''}
+          </div>
+        </div>
+      `);
+    });
+    if (activeChatResourceTab === 'faculty' && matchedFaculty.length === 0) {
+      cards.push(`<div class="muted-text" style="font-size:12px;">No faculty directory entries found.</div>`);
+    }
+  }
+
+  if (!activeChatResourceTab || activeChatResourceTab === 'formats') {
+    const matchedFormats = formats.filter((f) => {
+      if (!q) return true;
+      return `${f.title} ${f.category}`.toLowerCase().includes(q);
+    });
+    matchedFormats.forEach((f) => {
+      const safe = sanitizeExternalUrl(f.url);
+      cards.push(`
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(f.title)}</div>
+            <div class="post-subline">${escapeHtml(f.category || 'Compulsory Format')}</div>
+          </div>
+          ${safe ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>` : ''}
+        </div>
+      `);
+    });
+    if (activeChatResourceTab === 'formats' && matchedFormats.length === 0) {
+      cards.push(`<div class="muted-text" style="font-size:12px;">No compulsory format links added yet.</div>`);
+    }
+  }
+
+  const finalHtml = cards.filter(Boolean).join('');
+  resultsEl.classList.remove('hidden');
+  resultsEl.innerHTML = finalHtml || `<div class="muted-text" style="font-size:12px;">No matching faculty or formats.</div>`;
+}
+
 export async function loadInboxTab() {
   if (!supabase || !appState.profile?.is_approved) return;
 
+  const chatTier3Btn = document.getElementById('btn-chat-level3-unlock');
+  if (chatTier3Btn) {
+    chatTier3Btn.classList.toggle('hidden', appState.profile.role !== 'CR');
+  }
+
+  renderChatSemesterControls();
+  renderChatResourceResults();
   updateInboxModeUI();
 
   const profile = appState.profile;
   try {
-    await renderInboxInstantsBar(true);
+    await Promise.all([loadAppConfigCache(), renderInboxInstantsBar(true)]);
+    renderChatSemesterControls();
 
     // 1. Always load user's own submitted queries
     const { data: myTasks, error: myErr } = await supabase
@@ -193,8 +350,8 @@ export async function loadInboxTab() {
     if (myErr) throw myErr;
     renderStudentTasks(myTasks || []);
 
-    // 2. If CR/ACR/BR, load consolidated incoming task list for their role/batch
-    if (isAuthorityRole(profile.role)) {
+    // 2. In Level 2/3, CR/ACR/BR load consolidated Bucket List for their role/batch
+    if (isLevel2Unlocked() && isAuthorityRole(profile.role)) {
       let query = supabase
         .from('tasks')
         .select('*')
@@ -224,6 +381,10 @@ export async function loadInboxTab() {
 async function handleTaskSubmit(event) {
   event.preventDefault();
   if (!supabase || !appState.profile) return;
+  if (isViewingReadOnlySemester()) {
+    showToast('Switch back to the active semester to send a helpdesk message.', 'error');
+    return;
+  }
 
   const targetRole = document.getElementById('task-target-role').value;
   const problemText = document.getElementById('task-problem-text').value.trim();
@@ -284,7 +445,7 @@ async function resizeAndCropAvatarToJpegDataUrl(file) {
   }
 }
 
-async function handleAvatarFileChange(event) {
+async function handleAvatarFileChange(event, fieldName = 'avatar_url') {
   const file = event.target?.files?.[0];
   if (!file || !supabase || !appState.profile) return;
 
@@ -296,18 +457,27 @@ async function handleAvatarFileChange(event) {
   setLoading(true);
   try {
     const dataUrl = await resizeAndCropAvatarToJpegDataUrl(file);
+    const updatePayload = fieldName === 'authority_avatar_url'
+      ? { authority_avatar_url: dataUrl }
+      : { avatar_url: dataUrl };
 
     const { error } = await supabase
       .from('profiles')
-      .update({ avatar_url: dataUrl })
+      .update(updatePayload)
       .eq('id', appState.profile.id);
 
     if (error) throw error;
 
-    appState.profile.avatar_url = dataUrl;
+    appState.profile[fieldName] = dataUrl;
+    if (appState.profilesById[appState.profile.id]) {
+      appState.profilesById[appState.profile.id][fieldName] = dataUrl;
+    }
     renderProfileCard();
     renderBottomNavAvatar();
-    showToast('Profile photo updated!', 'success');
+    showToast(
+      fieldName === 'authority_avatar_url' ? 'Authority display photo updated!' : 'Profile photo updated!',
+      'success'
+    );
   } catch (err) {
     showToast(err.message || 'Could not update profile photo.', 'error');
   } finally {
@@ -323,10 +493,15 @@ function renderProfileCard() {
 
   const batchCode = profile.batches?.batch_code || appState.batchesById[profile.batch_id] || '—';
   const avatarUrl = sanitizeAvatarUrl(profile.avatar_url);
+  const authAvatarUrl = sanitizeAvatarUrl(profile.authority_avatar_url);
+  const eligible2 = isLevel2Eligible(profile, appState.appConfig);
+  const isCustomDesignated = isCustomRoleHolder(profile, appState.appConfig);
+  const customLabel = appState.appConfig?.custom_role_short_code || appState.appConfig?.custom_role_label || 'Custom';
 
   container.innerHTML = `
-    <div class="profile-top">
-      <div class="profile-avatar-col">
+    <div class="profile-avatars-row">
+      <div class="profile-avatar-slot">
+        <span class="profile-avatar-label">Level 1 Photo</span>
         <div class="profile-avatar-lg">
           <div class="profile-avatar-lg-inner">
             ${
@@ -339,43 +514,69 @@ function renderProfileCard() {
         <button id="btn-change-photo" type="button" class="btn-change-photo">Change Photo</button>
         <input id="profile-avatar-input" type="file" accept="image/*" class="hidden" />
       </div>
-      <div>
-        <div class="post-author-line">
-          <span class="profile-name">${escapeHtml(profile.full_name)}</span>
-          <span class="pill-badge pill-role-${escapeHtml(profile.role)}">${escapeHtml(profile.role)}</span>
+
+      ${
+        eligible2
+          ? `
+        <div class="profile-avatar-slot">
+          <span class="profile-avatar-label">Level 2 Authority</span>
+          <div class="profile-avatar-lg" style="background: linear-gradient(135deg, #0095f6, #6366f1);">
+            <div class="profile-avatar-lg-inner">
+              ${
+                authAvatarUrl || avatarUrl
+                  ? `<img src="${escapeHtml(authAvatarUrl || avatarUrl)}" alt="Authority Avatar" />`
+                  : escapeHtml(getInitials(profile.full_name))
+              }
+            </div>
+          </div>
+          <button id="btn-change-authority-photo" type="button" class="btn-change-photo">Change Auth Photo</button>
+          <input id="profile-authority-avatar-input" type="file" accept="image/*" class="hidden" />
         </div>
-        <div class="muted-text">${escapeHtml(profile.email)}</div>
+      `
+          : ''
+      }
+    </div>
+
+    <div style="text-align: center; margin-bottom: 14px;">
+      <div class="post-author-line" style="justify-content: center;">
+        <span class="profile-name" style="font-weight: 800;">${escapeHtml(profile.full_name)}</span>
+        <span class="pill-badge pill-role-${escapeHtml(profile.role)}">${escapeHtml(profile.role)}</span>
+        ${isCustomDesignated ? `<span class="pill-badge pill-batch">${escapeHtml(customLabel)}</span>` : ''}
       </div>
+      <div class="muted-text" style="margin-top: 2px;">${escapeHtml(profile.email)}</div>
     </div>
 
     <div class="profile-grid">
-      <div class="profile-stat">
-        <span class="profile-stat-label">PRN</span>
-        <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
-      </div>
       <div class="profile-stat">
         <span class="profile-stat-label">Roll No</span>
         <span class="profile-stat-val">${escapeHtml(profile.roll_no)}</span>
       </div>
       <div class="profile-stat">
-        <span class="profile-stat-label">Batch</span>
-        <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
+        <span class="profile-stat-label">PRN</span>
+        <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
       </div>
       <div class="profile-stat">
         <span class="profile-stat-label">Mobile</span>
         <span class="profile-stat-val">${escapeHtml(profile.mobile)}</span>
       </div>
+      <div class="profile-stat">
+        <span class="profile-stat-label">Batch</span>
+        <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
+      </div>
     </div>
-
-    <button id="btn-profile-logout" type="button" class="btn btn-secondary btn-full">Logout</button>
   `;
 
   const fileInput = document.getElementById('profile-avatar-input');
   document.getElementById('btn-change-photo')?.addEventListener('click', () => {
     fileInput?.click();
   });
-  fileInput?.addEventListener('change', handleAvatarFileChange);
-  document.getElementById('btn-profile-logout')?.addEventListener('click', handleLogout);
+  fileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'avatar_url'));
+
+  const authFileInput = document.getElementById('profile-authority-avatar-input');
+  document.getElementById('btn-change-authority-photo')?.addEventListener('click', () => {
+    authFileInput?.click();
+  });
+  authFileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'authority_avatar_url'));
 }
 
 export async function loadTimetable() {
@@ -408,7 +609,7 @@ export async function loadTimetable() {
 
     if (error) throw error;
     const rows = data || [];
-    const isCR = appState.profile.role === 'CR';
+    const canManageTt = isLevel2Unlocked() && appState.profile.role === 'CR';
 
     if (!rows.length) {
       listEl.innerHTML = `
@@ -428,7 +629,7 @@ export async function loadTimetable() {
             <div class="tt-subject">${escapeHtml(slot.subject)}</div>
             <div class="tt-meta">${escapeHtml(slot.time_slot)}</div>
             ${
-              isCR
+              canManageTt
                 ? `<div class="post-tags" style="margin-top: 8px;">
                     <button type="button" class="btn btn-secondary btn-xs" data-edit-tt="${slot.id}">Edit</button>
                     <button type="button" class="btn btn-danger btn-xs" data-delete-tt="${slot.id}">Delete</button>
@@ -442,7 +643,7 @@ export async function loadTimetable() {
       )
       .join('');
 
-    if (isCR) {
+    if (canManageTt) {
       listEl.querySelectorAll('[data-edit-tt]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const slot = rows.find((r) => r.id === Number(btn.dataset.editTt));
@@ -473,6 +674,233 @@ export async function loadTimetable() {
   }
 }
 
+async function loadSavedSection() {
+  const host = document.getElementById('saved-posts-list');
+  if (!host) return;
+  host.innerHTML = `
+    <div id="saved-posts-sublist"></div>
+    <div id="saved-reels-sublist" style="margin-top: 14px;"></div>
+  `;
+  await Promise.all([
+    loadSavedPostsInto(document.getElementById('saved-posts-sublist')),
+    loadSavedReelsInto(document.getElementById('saved-reels-sublist'))
+  ]);
+}
+
+function downloadCsvFile(filename, headers, rows) {
+  const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const lines = [
+    headers.map(csvEscape).join(','),
+    ...rows.map((r) => r.map(csvEscape).join(','))
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+async function handleExportDirectoryCsv() {
+  if (!supabase) return;
+  setLoading(true);
+  try {
+    const profilesMap = await loadProfilesCache(true);
+    const approved = Object.values(profilesMap)
+      .filter((p) => p.is_approved)
+      .sort((a, b) => String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, { numeric: true }));
+
+    const rows = approved.map((p) => [
+      p.full_name || '',
+      p.email || '',
+      p.roll_no || '',
+      p.prn || '',
+      p.mobile || '',
+      appState.batchesById[p.batch_id] || p.batch || ''
+    ]);
+    downloadCsvFile('kakshagram-student-directory.csv', ['Name', 'Email', 'Roll No', 'PRN', 'Mobile', 'Batch'], rows);
+    showToast(`Exported ${rows.length} student records.`, 'success');
+  } catch (err) {
+    showToast(err.message || 'Could not export directory CSV.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function handleExportPollsCsv() {
+  if (!supabase) return;
+  setLoading(true);
+  try {
+    const [postsRes, optsRes, votesRes, profilesMap] = await Promise.all([
+      supabase.from('posts').select('*').eq('is_archived', false).order('created_at', { ascending: false }),
+      supabase.from('poll_options').select('*').order('position', { ascending: true }),
+      supabase.from('poll_votes').select('*'),
+      loadProfilesCache(true)
+    ]);
+    if (postsRes.error) throw postsRes.error;
+    if (optsRes.error) throw optsRes.error;
+    if (votesRes.error) throw votesRes.error;
+
+    const optsByPost = {};
+    (optsRes.data || []).forEach((o) => {
+      if (!optsByPost[o.post_id]) optsByPost[o.post_id] = [];
+      optsByPost[o.post_id].push(o);
+    });
+
+    const votesByOpt = {};
+    const totalByPost = {};
+    (votesRes.data || []).forEach((v) => {
+      if (!votesByOpt[v.option_id]) votesByOpt[v.option_id] = [];
+      votesByOpt[v.option_id].push(v);
+      totalByPost[v.post_id] = (totalByPost[v.post_id] || 0) + 1;
+    });
+
+    const rows = [];
+    (postsRes.data || []).forEach((post) => {
+      const opts = optsByPost[post.id] || [];
+      if (!opts.length) return;
+      const conf =
+        post.poll_options && !Array.isArray(post.poll_options)
+          ? post.poll_options.confidentiality || 'authorities'
+          : 'authorities';
+      const canSeeVoters =
+        conf === 'authorities'
+          ? isLevel2Unlocked()
+          : conf === 'cr_only'
+          ? isLevel2Unlocked() && appState.profile?.role === 'CR'
+          : false;
+      const total = totalByPost[post.id] || 0;
+
+      opts.forEach((opt) => {
+        const optVotes = votesByOpt[opt.id] || [];
+        const pct = total > 0 ? Math.round((optVotes.length / total) * 100) : 0;
+        const voterNames = canSeeVoters
+          ? optVotes
+              .map((v) => {
+                const prof = profilesMap[v.user_id];
+                return prof ? `${prof.full_name} (${prof.roll_no || ''})` : v.user_id;
+              })
+              .join('; ')
+          : conf === 'anonymous'
+          ? 'Anonymous'
+          : 'Restricted';
+        rows.push([
+          post.title || post.body || `Poll #${post.id}`,
+          opt.option_text,
+          optVotes.length,
+          `${pct}%`,
+          conf,
+          voterNames
+        ]);
+      });
+    });
+
+    if (!rows.length) {
+      showToast('No active polls found to export.', 'info');
+      return;
+    }
+
+    downloadCsvFile(
+      'kakshagram-poll-results.csv',
+      ['Poll Question', 'Option', 'Votes', 'Percentage', 'Confidentiality', 'Voters'],
+      rows
+    );
+    showToast('Poll results CSV downloaded!', 'success');
+  } catch (err) {
+    showToast(err.message || 'Could not export poll results.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function renderTestResultLinks() {
+  const listEl = document.getElementById('test-result-links-list');
+  const addToggleBtn = document.getElementById('btn-toggle-add-result-link');
+  const addForm = document.getElementById('form-add-result-link');
+  if (!listEl) return;
+
+  const canEdit = isLevel3Unlocked();
+  addToggleBtn?.classList.toggle('hidden', !canEdit);
+  if (!canEdit) addForm?.classList.add('hidden');
+
+  const links = Array.isArray(appState.appConfig?.test_result_links)
+    ? appState.appConfig.test_result_links
+    : [];
+
+  if (!links.length) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">No test result links yet</div>
+        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by CR will appear here.'}</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = links
+    .map((item, idx) => {
+      const safeUrl = sanitizeExternalUrl(item?.url);
+      return `
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(item?.title || 'Test Result Link')}</div>
+            <div class="muted-text" style="font-size: 11px;">Google Drive</div>
+          </div>
+          <div class="result-link-actions">
+            ${
+              safeUrl
+                ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>`
+                : ''
+            }
+            ${
+              canEdit
+                ? `<button type="button" class="btn btn-danger btn-xs" data-remove-result-link="${idx}">Remove</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  if (canEdit) {
+    listEl.querySelectorAll('[data-remove-result-link]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const index = Number(btn.dataset.removeResultLink);
+        const nextLinks = links.filter((_, i) => i !== index);
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ test_result_links: nextLinks });
+          renderTestResultLinks();
+          showToast('Result link removed.', 'success');
+        } catch (err) {
+          showToast(err.message || 'Could not update result links.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
+}
+
+async function openProfileMenuModal() {
+  openModal('modal-profile-menu');
+  try {
+    await loadAppConfigCache(true);
+  } catch (err) {
+    console.warn('Could not refresh app_config:', err);
+  }
+  renderTestResultLinks();
+}
+
+export async function openProfileSavedTab() {
+  profileSubTab = 'saved';
+  await switchTab('profile');
+}
+
 export async function loadProfileTab() {
   if (!appState.profile) return;
 
@@ -484,16 +912,33 @@ export async function loadProfileTab() {
     appState.loadedTabs.add('profile');
   }
 
+  const tier2Btn = document.getElementById('btn-profile-level2-unlock');
+  const tierPill = document.getElementById('profile-tier-pill');
+  const eligible2 = isLevel2Eligible(appState.profile, appState.appConfig);
+  const unlocked2 = isLevel2Unlocked();
+  const unlocked3 = isLevel3Unlocked();
+
+  if (tier2Btn) tier2Btn.classList.toggle('hidden', !eligible2 || unlocked2);
+  if (tierPill) {
+    if (unlocked2) {
+      tierPill.textContent = unlocked3 ? 'Level 3 · Lock to Level 1' : 'Level 2 · Lock to Level 1';
+      tierPill.classList.toggle('tier-3', unlocked3);
+      tierPill.classList.remove('hidden');
+    } else {
+      tierPill.classList.add('hidden');
+    }
+  }
+
   renderProfileCard();
 
   const addTtBtn = document.getElementById('btn-add-timetable');
   if (addTtBtn) {
-    addTtBtn.classList.toggle('hidden', appState.profile.role !== 'CR');
+    addTtBtn.classList.toggle('hidden', !(isLevel2Unlocked() && appState.profile.role === 'CR'));
   }
 
   updateProfileSubTabUI();
   if (profileSubTab === 'saved') {
-    await loadSavedPostsInto(document.getElementById('saved-posts-list'));
+    await loadSavedSection();
   } else {
     await loadTimetable();
   }
@@ -512,6 +957,28 @@ function updateProfileSubTabUI() {
 export function initInboxAndProfileModule() {
   document.getElementById('form-submit-task')?.addEventListener('submit', handleTaskSubmit);
   document.getElementById('btn-refresh-inbox')?.addEventListener('click', loadInboxTab);
+
+  document.getElementById('chat-semester-select')?.addEventListener('change', async (event) => {
+    const chosen = event.target.value;
+    setViewingSemesterLabel(chosen);
+    appState.loadedTabs.clear();
+    renderChatSemesterControls();
+    if (isViewingReadOnlySemester()) {
+      showToast(`Switched to read-only archive (${chosen}).`, 'info');
+    } else {
+      showToast(`Back on active semester (${chosen}).`, 'success');
+    }
+    await loadInboxTab();
+  });
+
+  document.getElementById('chat-resource-search')?.addEventListener('input', renderChatResourceResults);
+  document.querySelectorAll('#chat-resource-chips [data-chat-res]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.chatRes;
+      activeChatResourceTab = activeChatResourceTab === target ? '' : target;
+      renderChatResourceResults();
+    });
+  });
 
   document.querySelectorAll('#inbox-role-switcher [data-inbox-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -553,10 +1020,63 @@ export function initInboxAndProfileModule() {
       profileSubTab = btn.dataset.profileTab;
       updateProfileSubTabUI();
       if (profileSubTab === 'saved') {
-        await loadSavedPostsInto(document.getElementById('saved-posts-list'));
+        await loadSavedSection();
       } else {
         await loadTimetable();
       }
     });
+  });
+
+  document.getElementById('btn-profile-level2-unlock')?.addEventListener('click', () => openTierUnlockModal(2));
+  document.getElementById('profile-tier-pill')?.addEventListener('click', lockToLevel1);
+  document.getElementById('btn-profile-logout-top')?.addEventListener('click', handleLogout);
+  document.getElementById('btn-profile-menu')?.addEventListener('click', openProfileMenuModal);
+  document.getElementById('btn-chat-level3-unlock')?.addEventListener('click', () => {
+    if (isLevel3Unlocked()) {
+      openAdminModal();
+    } else {
+      openTierUnlockModal(3);
+    }
+  });
+
+  document.getElementById('btn-export-directory-csv')?.addEventListener('click', handleExportDirectoryCsv);
+  document.getElementById('btn-export-polls-csv')?.addEventListener('click', handleExportPollsCsv);
+
+  document.getElementById('btn-toggle-add-result-link')?.addEventListener('click', () => {
+    document.getElementById('form-add-result-link')?.classList.remove('hidden');
+  });
+  document.getElementById('btn-cancel-result-link')?.addEventListener('click', () => {
+    document.getElementById('form-add-result-link')?.classList.add('hidden');
+  });
+  document.getElementById('form-add-result-link')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) {
+      showToast('Unlock Level 3 first to add test result links.', 'error');
+      return;
+    }
+    const title = document.getElementById('result-link-title')?.value.trim() || '';
+    const rawUrl = document.getElementById('result-link-url')?.value.trim() || '';
+    const safeUrl = sanitizeExternalUrl(rawUrl);
+    if (!title || !safeUrl) {
+      showToast('Enter a valid title and Google Drive URL.', 'error');
+      return;
+    }
+
+    const currentLinks = Array.isArray(appState.appConfig?.test_result_links)
+      ? appState.appConfig.test_result_links
+      : [];
+    const nextLinks = [...currentLinks, { title, url: safeUrl, added_at: new Date().toISOString() }];
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ test_result_links: nextLinks });
+      document.getElementById('form-add-result-link')?.reset();
+      document.getElementById('form-add-result-link')?.classList.add('hidden');
+      renderTestResultLinks();
+      showToast('Test result link added!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not save test result link.', 'error');
+    } finally {
+      setLoading(false);
+    }
   });
 }

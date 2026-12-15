@@ -1,43 +1,39 @@
 import {
   appState,
+  canWriteToBatch,
   closeModal,
+  DEFAULT_SEARCH_FILTER_LEVELS,
   escapeHtml,
   extractYouTubeId,
   formatCountdown,
   formatTimeAgo,
+  getActiveSemesterLabel,
+  getAllowedBatchesForWrite,
+  getAvailableSemesters,
+  hasAuthorityFlag,
   isAuthorityRole,
+  isLevel2Unlocked,
+  isLevel3Unlocked,
+  loadAppConfigCache,
+  loadProfilesCache,
   openModal,
+  parseAllowedBatches,
   resolvePosterImageUrl,
   sanitizeExternalUrl,
+  saveAppConfigFields,
+  setActiveSemesterLabel,
   setLoading,
   showToast,
   supabase
 } from './config.js';
 import { loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
-import { loadTimetable } from './inbox.js';
+import { loadInboxTab, loadTimetable } from './inbox.js';
 
 let adminTabMode = 'pending'; // 'pending' | 'directory' | 'trackers'
 let adminBatchFilter = 'ALL';
 let cachedProfiles = [];
 let cachedCrTasks = [];
 let cachedTaskCompletions = [];
-const ACTIVE_SEMESTER_STORAGE_KEY = 'active_semester';
-
-function getActiveSemesterLabel() {
-  try {
-    return localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
-  } catch {
-    return 'SY-Sem4';
-  }
-}
-
-function setActiveSemesterLabel(label) {
-  try {
-    localStorage.setItem(ACTIVE_SEMESTER_STORAGE_KEY, label);
-  } catch {
-    // Ignore storage quota errors
-  }
-}
 
 let activeDashboardTask = null;
 let dashboardTabMode = 'pending'; // 'pending' | 'completed'
@@ -50,6 +46,58 @@ function toLocalDatetimeInputValue(isoString) {
   if (Number.isNaN(d.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function populateBatchSelectForWrite(selectEl, preferredBatch = 'ALL') {
+  if (!selectEl) return;
+  const allowed = getAllowedBatchesForWrite();
+  const options = allowed.length ? allowed : ['ALL'];
+  selectEl.innerHTML = options
+    .map((code) => `<option value="${escapeHtml(code)}">${escapeHtml(code)}</option>`)
+    .join('');
+  if (options.includes(preferredBatch)) {
+    selectEl.value = preferredBatch;
+  } else {
+    selectEl.value = options[0];
+  }
+}
+
+function renderPollOptionInputs(optionTexts = ['', ''], confidentiality = 'authorities') {
+  const listEl = document.getElementById('create-poll-list');
+  const confSelect = document.getElementById('create-poll-confidentiality');
+  if (confSelect) confSelect.value = confidentiality || 'authorities';
+  if (!listEl) return;
+
+  const items = optionTexts.length >= 2 ? optionTexts : ['', ''];
+  listEl.innerHTML = items
+    .map(
+      (val, idx) => `
+      <div class="poll-opt-row">
+        <input
+          type="text"
+          class="create-poll-option-input"
+          maxlength="80"
+          placeholder="Option ${idx + 1}"
+          value="${escapeHtml(val)}"
+        />
+        ${
+          items.length > 2
+            ? `<button type="button" class="btn btn-danger btn-xs" data-remove-poll-opt="${idx}" aria-label="Remove Option">&times;</button>`
+            : ''
+        }
+      </div>
+    `
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-remove-poll-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.removePollOpt);
+      const currentVals = Array.from(listEl.querySelectorAll('.create-poll-option-input')).map((i) => i.value);
+      currentVals.splice(idx, 1);
+      renderPollOptionInputs(currentVals, confSelect?.value || 'authorities');
+    });
+  });
 }
 
 function setCreateTypeUI(type) {
@@ -81,15 +129,38 @@ function resetPollInputs() {
   const box = document.getElementById('create-poll-options');
   if (toggle) toggle.checked = false;
   if (box) box.classList.add('hidden');
-  [1, 2, 3, 4].forEach((n) => {
-    const inp = document.getElementById(`create-poll-opt-${n}`);
-    if (inp) inp.value = '';
-  });
+  renderPollOptionInputs(['', ''], 'authorities');
 }
 
 export function openCreateModal(type = 'post', existingItem = null) {
-  if (!isAuthorityRole(appState.profile?.role)) {
-    showToast('Only CR, ACR, or BR can publish content.', 'error');
+  if (type === 'story' || existingItem?.is_story) {
+    openStoryCreateModal(existingItem);
+    return;
+  }
+  if (type === 'reel') {
+    openReelCreateModal(existingItem);
+    return;
+  }
+
+  if (!isLevel2Unlocked()) {
+    showToast('Unlock Level 2 mode from Profile first.', 'error');
+    return;
+  }
+
+  const canPost = hasAuthorityFlag('can_post');
+  const canReel = hasAuthorityFlag('can_reel');
+  if (!canPost && !canReel) {
+    showToast('You do not have permission to publish posts or reels.', 'error');
+    return;
+  }
+
+  if (!canPost && canReel) {
+    openReelCreateModal(existingItem);
+    return;
+  }
+
+  if (existingItem && resolvedInitialType === 'post' && !canWriteToBatch(existingItem.batch_id)) {
+    showToast('You can only edit posts in your allowed batches.', 'error');
     return;
   }
 
@@ -101,11 +172,15 @@ export function openCreateModal(type = 'post', existingItem = null) {
   const titleHeading = document.getElementById('modal-create-title');
   const submitBtn = document.getElementById('btn-create-submit');
   const typeTabs = document.getElementById('create-type-tabs');
+  const batchSelect = document.getElementById('create-batch');
+
+  typeTabs?.querySelector('[data-create-type="post"]')?.classList.toggle('hidden', !canPost);
+  typeTabs?.querySelector('[data-create-type="reel"]')?.classList.toggle('hidden', !canReel);
 
   if (existingItem) {
-    const resolvedType = type === 'reel' ? 'reel' : existingItem.is_story ? 'story' : 'post';
+    const resolvedType = type === 'reel' ? 'reel' : 'post';
     editIdInput.value = String(existingItem.id);
-    if (titleHeading) titleHeading.textContent = `Edit ${resolvedType === 'reel' ? 'Reel' : resolvedType === 'story' ? 'Story' : 'Notice'}`;
+    if (titleHeading) titleHeading.textContent = `Edit ${resolvedType === 'reel' ? 'Reel' : 'Notice'}`;
     if (submitBtn) submitBtn.textContent = 'Save Changes';
     typeTabs?.classList.add('hidden');
 
@@ -117,7 +192,7 @@ export function openCreateModal(type = 'post', existingItem = null) {
       document.getElementById('create-youtube-input').value = existingItem.youtube_id || '';
     } else {
       const batchCode = existingItem.batches?.batch_code || appState.batchesById[existingItem.batch_id] || 'ALL';
-      document.getElementById('create-batch').value = batchCode;
+      populateBatchSelectForWrite(batchSelect, batchCode);
       document.getElementById('create-body').value = existingItem.body || '';
       document.getElementById('create-drive-url').value = existingItem.drive_url || '';
       document.getElementById('create-image-url').value = existingItem.image_url || '';
@@ -125,31 +200,417 @@ export function openCreateModal(type = 'post', existingItem = null) {
       document.getElementById('create-cta-url').value = existingItem.cta_url || '';
       document.getElementById('create-deadline-at').value = toLocalDatetimeInputValue(existingItem.deadline_at);
 
-      if (resolvedType === 'post' && Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
+      if (Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
         const toggle = document.getElementById('create-poll-toggle');
         const box = document.getElementById('create-poll-options');
         if (toggle) toggle.checked = true;
         if (box) box.classList.remove('hidden');
-        existingItem._pollOptions.slice(0, 4).forEach((opt, idx) => {
-          const inp = document.getElementById(`create-poll-opt-${idx + 1}`);
-          if (inp) inp.value = opt.option_text || '';
-        });
+        const conf =
+          existingItem.poll_options && !Array.isArray(existingItem.poll_options)
+            ? existingItem.poll_options.confidentiality || 'authorities'
+            : 'authorities';
+        renderPollOptionInputs(
+          existingItem._pollOptions.map((opt) => opt.option_text || ''),
+          conf
+        );
       }
     }
   } else {
     editIdInput.value = '';
     if (titleHeading) titleHeading.textContent = 'Create Content';
     if (submitBtn) submitBtn.textContent = 'Publish';
-    typeTabs?.classList.remove('hidden');
+    typeTabs?.classList.toggle('hidden', !canPost || !canReel);
 
-    setCreateTypeUI(type);
-    const defaultBatch = appState.profile.role === 'BR'
-      ? (appState.profile.batches?.batch_code || appState.batchesById[appState.profile.batch_id] || 'ALL')
-      : 'ALL';
-    document.getElementById('create-batch').value = defaultBatch;
+    setCreateTypeUI('post');
+    const allowedBatches = getAllowedBatchesForWrite();
+    const defaultBatch = allowedBatches.includes('ALL') ? 'ALL' : allowedBatches[0] || 'ALL';
+    populateBatchSelectForWrite(batchSelect, defaultBatch);
   }
 
   openModal('modal-create');
+}
+
+/* ==================== DEDICATED REELS & CLUB ADS MODAL ==================== */
+
+const REEL_EXTRAS_STORAGE_KEY = 'kakshagram_reel_extras_v1';
+
+function writeReelExtrasFallback(reelId, extras) {
+  try {
+    const raw = localStorage.getItem(REEL_EXTRAS_STORAGE_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[String(reelId)] = extras;
+    localStorage.setItem(REEL_EXTRAS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
+
+function setReelModalTypeUI(itemType) {
+  const safeType = itemType === 'ad' ? 'ad' : 'video';
+  const hiddenInput = document.getElementById('reel-item-type');
+  if (hiddenInput) hiddenInput.value = safeType;
+
+  document.querySelectorAll('#reel-create-type-tabs [data-reel-kind]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.reelKind === safeType);
+  });
+
+  const isAd = safeType === 'ad';
+  document.getElementById('reel-yt-group')?.classList.toggle('hidden', isAd);
+  document.getElementById('reel-ad-image-group')?.classList.toggle('hidden', !isAd);
+  document.getElementById('reel-cta-list-wrap')?.classList.toggle('hidden', !isAd);
+
+  const ytInput = document.getElementById('reel-yt-input');
+  const imgInput = document.getElementById('reel-ad-image-input');
+  if (ytInput) ytInput.required = !isAd;
+  if (imgInput) imgInput.required = isAd;
+}
+
+function renderReelCtaInputs(ctaLinks = [{ label: '', url: '' }]) {
+  const listEl = document.getElementById('reel-cta-inputs-list');
+  if (!listEl) return;
+  const rows = Array.isArray(ctaLinks) && ctaLinks.length ? ctaLinks : [{ label: '', url: '' }];
+
+  listEl.innerHTML = rows
+    .map(
+      (item, idx) => `
+      <div class="form-row reel-cta-row-item" style="align-items: center;">
+        <input type="text" class="reel-cta-label-inp" maxlength="40" placeholder="Button Label (e.g. Join WhatsApp)" value="${escapeHtml(item.label || '')}" />
+        <input type="url" class="reel-cta-url-inp" placeholder="https://..." value="${escapeHtml(item.url || '')}" />
+        ${
+          rows.length > 1
+            ? `<button type="button" class="btn btn-danger btn-xs" data-remove-reel-cta="${idx}">&times;</button>`
+            : ''
+        }
+      </div>
+    `
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-remove-reel-cta]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.removeReelCta);
+      const next = collectReelCtaInputs();
+      next.splice(idx, 1);
+      renderReelCtaInputs(next);
+    });
+  });
+}
+
+function collectReelCtaInputs() {
+  const rows = Array.from(document.querySelectorAll('#reel-cta-inputs-list .reel-cta-row-item'));
+  return rows.map((row) => ({
+    label: (row.querySelector('.reel-cta-label-inp')?.value || '').trim(),
+    url: (row.querySelector('.reel-cta-url-inp')?.value || '').trim()
+  }));
+}
+
+export function openReelCreateModal(existingReel = null) {
+  if (!isLevel2Unlocked() || !hasAuthorityFlag('can_reel')) {
+    showToast('Unlock Level 2 with Reel permission to add or edit reels.', 'error');
+    return;
+  }
+
+  document.getElementById('form-reel-create')?.reset();
+  const editIdEl = document.getElementById('reel-edit-id');
+  const headingEl = document.getElementById('modal-reel-create-title');
+  const submitBtn = document.getElementById('btn-reel-submit');
+
+  if (existingReel) {
+    editIdEl.value = String(existingReel.id);
+    if (headingEl) headingEl.textContent = existingReel.item_type === 'ad' ? 'Edit Club Ad' : 'Edit Reel';
+    if (submitBtn) submitBtn.textContent = 'Save Changes';
+
+    const kind = existingReel.item_type === 'ad' ? 'ad' : 'video';
+    setReelModalTypeUI(kind);
+    document.getElementById('reel-title-input').value = existingReel.title || '';
+    document.getElementById('reel-subject-input').value = existingReel.subject_tag || '';
+    document.getElementById('reel-desc-input').value = existingReel.description || '';
+    document.getElementById('reel-yt-input').value = existingReel.youtube_id && existingReel.youtube_id !== 'AD' ? existingReel.youtube_id : '';
+    document.getElementById('reel-ad-image-input').value = existingReel.image_url || '';
+    renderReelCtaInputs(
+      Array.isArray(existingReel.cta_links) && existingReel.cta_links.length
+        ? existingReel.cta_links
+        : [{ label: '', url: '' }]
+    );
+  } else {
+    editIdEl.value = '';
+    if (headingEl) headingEl.textContent = 'Add Reel or Club Ad';
+    if (submitBtn) submitBtn.textContent = 'Publish Reel';
+    setReelModalTypeUI('video');
+    renderReelCtaInputs([{ label: '', url: '' }]);
+  }
+
+  openModal('modal-reel-create');
+}
+
+async function saveReelWithFallback(editId, payload) {
+  let current = { ...payload };
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const res = editId
+      ? await supabase.from('reels').update(current).eq('id', Number(editId)).select('id').single()
+      : await supabase.from('reels').insert(current).select('id').single();
+
+    if (!res.error) return res;
+    const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+    if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(current, missingCol[1])) {
+      delete current[missingCol[1]];
+      continue;
+    }
+    return res;
+  }
+  return { data: null, error: new Error('Failed to save reel.') };
+}
+
+async function handleReelCreateSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !appState.profile) return;
+
+  if (!isLevel2Unlocked() || !hasAuthorityFlag('can_reel')) {
+    showToast('Reel permission required.', 'error');
+    return;
+  }
+
+  const editId = document.getElementById('reel-edit-id').value;
+  const itemType = document.getElementById('reel-item-type').value === 'ad' ? 'ad' : 'video';
+  const title = document.getElementById('reel-title-input').value.trim();
+  const subjectTag = document.getElementById('reel-subject-input').value.trim() || 'General';
+  const description = document.getElementById('reel-desc-input').value.trim();
+
+  let youtubeId = 'AD';
+  let imageUrl = null;
+  let ctaLinks = [];
+
+  if (itemType === 'video') {
+    const rawYt = document.getElementById('reel-yt-input').value.trim();
+    youtubeId = extractYouTubeId(rawYt);
+    if (!youtubeId) {
+      showToast('Enter a valid YouTube Shorts URL or 11-character Video ID.', 'error');
+      return;
+    }
+  } else {
+    const rawImg = document.getElementById('reel-ad-image-input').value.trim();
+    imageUrl = resolvePosterImageUrl(rawImg);
+    if (!imageUrl) {
+      showToast('Enter a valid Poster Image URL or Google Drive link.', 'error');
+      return;
+    }
+    const rawCtas = collectReelCtaInputs();
+    for (const row of rawCtas) {
+      if (!row.label && !row.url) continue;
+      const safe = sanitizeExternalUrl(row.url);
+      if (!safe) {
+        showToast('Every CTA URL must start with https:// or http://.', 'error');
+        return;
+      }
+      ctaLinks.push({ label: row.label || 'Open Link', url: safe });
+    }
+  }
+
+  setLoading(true);
+  try {
+    const payload = {
+      title,
+      subject_tag: subjectTag,
+      youtube_id: youtubeId,
+      item_type: itemType,
+      image_url: imageUrl,
+      description,
+      cta_links: ctaLinks,
+      semester: getActiveSemesterLabel(),
+      is_archived: false
+    };
+    if (!editId) {
+      payload.author_id = appState.profile.id;
+    }
+
+    const { data, error } = await saveReelWithFallback(editId, payload);
+    if (error) throw error;
+
+    const savedId = data?.id || Number(editId);
+    if (savedId) {
+      writeReelExtrasFallback(savedId, {
+        item_type: itemType,
+        image_url: imageUrl,
+        description,
+        cta_links: ctaLinks
+      });
+    }
+
+    closeModal('modal-reel-create');
+    showToast(editId ? 'Reel updated!' : itemType === 'ad' ? 'Club Ad published!' : 'Reel published!', 'success');
+    await loadReelsFeed();
+  } catch (err) {
+    showToast(err.message || 'Could not save reel.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+/* ==================== SAME-DAY LIVE LECTURE UPDATES (LEVEL 2/3) ==================== */
+
+export function openLiveUpdateModal() {
+  if (!isLevel2Unlocked()) {
+    showToast('Unlock Level 2 mode first to post a live lecture update.', 'error');
+    return;
+  }
+  const form = document.getElementById('form-live-update');
+  form?.reset();
+  const batchSelect = document.getElementById('live-update-batch');
+  const allowed = getAllowedBatchesForWrite();
+  const defaultBatch = allowed.includes('ALL') ? 'ALL' : allowed[0] || 'ALL';
+  populateBatchSelectForWrite(batchSelect, defaultBatch);
+  openModal('modal-live-update');
+}
+
+async function handleLiveUpdateSubmit(event) {
+  event.preventDefault();
+  if (!isLevel2Unlocked() || !appState.profile) return;
+
+  const batchCode = document.getElementById('live-update-batch').value;
+  const subject = document.getElementById('live-update-subject').value.trim();
+  const message = document.getElementById('live-update-message').value.trim();
+  if (!subject || !message) return;
+
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const todayKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+
+  const existing = Array.isArray(appState.appConfig?.live_lecture_updates)
+    ? appState.appConfig.live_lecture_updates.filter((u) => u && u.date_key === todayKey)
+    : [];
+
+  const nextUpdates = [
+    {
+      id: String(Date.now()),
+      date_key: todayKey,
+      batch_code: batchCode,
+      subject,
+      message,
+      updated_by: appState.profile.id,
+      created_at: now.toISOString()
+    },
+    ...existing
+  ].slice(0, 15);
+
+  setLoading(true);
+  try {
+    await saveAppConfigFields({ live_lecture_updates: nextUpdates });
+    closeModal('modal-live-update');
+    showToast('Live lecture update broadcast!', 'success');
+    await loadInboxTab();
+  } catch (err) {
+    showToast(err.message || 'Could not post live update.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+export function openStoryCreateModal(existingStory = null) {
+  if (!isLevel2Unlocked() || !hasAuthorityFlag('can_story')) {
+    showToast('Unlock Level 2 with Story permission to post or edit stories.', 'error');
+    return;
+  }
+
+  if (existingStory && !canWriteToBatch(existingStory.batch_id)) {
+    showToast('You can only edit stories for your allowed batches.', 'error');
+    return;
+  }
+
+  const form = document.getElementById('form-story-create');
+  form?.reset();
+
+  const editIdInput = document.getElementById('story-edit-id');
+  const titleHeading = document.getElementById('modal-story-create-title');
+  const submitBtn = document.getElementById('btn-story-submit');
+  const batchSelect = document.getElementById('story-batch');
+
+  if (existingStory) {
+    editIdInput.value = String(existingStory.id);
+    if (titleHeading) titleHeading.textContent = 'Edit 24h Story';
+    if (submitBtn) submitBtn.textContent = 'Save Story';
+    const batchCode = existingStory.batches?.batch_code || appState.batchesById[existingStory.batch_id] || 'ALL';
+    populateBatchSelectForWrite(batchSelect, batchCode);
+    document.getElementById('story-title').value = existingStory.title || '';
+    document.getElementById('story-body').value = existingStory.body || '';
+    document.getElementById('story-image-url').value = existingStory.image_url || '';
+  } else {
+    editIdInput.value = '';
+    if (titleHeading) titleHeading.textContent = 'Add 24h Story';
+    if (submitBtn) submitBtn.textContent = 'Share Story';
+    const allowedBatches = getAllowedBatchesForWrite();
+    const defaultBatch = allowedBatches.includes('ALL') ? 'ALL' : allowedBatches[0] || 'ALL';
+    populateBatchSelectForWrite(batchSelect, defaultBatch);
+  }
+
+  openModal('modal-story-create');
+}
+
+async function handleStoryCreateSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !appState.profile) return;
+
+  if (!isLevel2Unlocked() || !hasAuthorityFlag('can_story')) {
+    showToast('Story permission required.', 'error');
+    return;
+  }
+
+  const editId = document.getElementById('story-edit-id').value;
+  const title = document.getElementById('story-title').value.trim();
+  const batchCode = document.getElementById('story-batch').value;
+  const batchId = batchCode === 'ALL' ? null : (appState.batchesByCode[batchCode] ?? null);
+  const body = document.getElementById('story-body').value.trim();
+  const rawImage = document.getElementById('story-image-url').value.trim();
+  const imageUrl = rawImage ? resolvePosterImageUrl(rawImage) : null;
+
+  if (!canWriteToBatch(batchId)) {
+    showToast('You do not have permission to post a story for this batch.', 'error');
+    return;
+  }
+
+  if (rawImage && !imageUrl) {
+    showToast('Poster Image Link must start with https:// or http://.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    if (editId) {
+      const { error } = await supabase
+        .from('posts')
+        .update({
+          title,
+          body,
+          batch_id: batchId,
+          image_url: imageUrl
+        })
+        .eq('id', Number(editId));
+      if (error) throw error;
+      showToast('Story updated!', 'success');
+    } else {
+      const payload = {
+        author_id: appState.profile.id,
+        title,
+        body,
+        subject_tag: 'Announcement',
+        image_url: imageUrl,
+        batch_id: batchId,
+        is_story: true,
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        semester: getActiveSemesterLabel(),
+        is_archived: false
+      };
+      const { error } = await insertPostWithFallback(payload);
+      if (error) throw error;
+      showToast('24h Story shared!', 'success');
+    }
+
+    closeModal('modal-story-create');
+    await loadHomeFeed();
+  } catch (err) {
+    showToast(err.message || 'Could not save story.', 'error');
+  } finally {
+    setLoading(false);
+  }
 }
 
 async function handleCreateSubmit(event) {
@@ -235,19 +696,26 @@ async function handleCreateSubmit(event) {
 
     const pollEnabled = contentType === 'post' && Boolean(document.getElementById('create-poll-toggle')?.checked);
     const pollOptionTexts = pollEnabled
-      ? [1, 2, 3, 4]
-          .map((n) => (document.getElementById(`create-poll-opt-${n}`)?.value || '').trim())
+      ? Array.from(document.querySelectorAll('#create-poll-list .create-poll-option-input'))
+          .map((el) => (el.value || '').trim())
           .filter(Boolean)
       : [];
+    const pollConfidentiality = document.getElementById('create-poll-confidentiality')?.value || 'authorities';
+    const pollMetaJson = pollEnabled
+      ? { confidentiality: pollConfidentiality, options: pollOptionTexts }
+      : null;
+
+    if (!canWriteToBatch(batchId)) {
+      showToast('You can only publish or edit posts within your allowed batches.', 'error');
+      setLoading(false);
+      return;
+    }
 
     if (pollEnabled && pollOptionTexts.length < 2) {
       showToast('Please enter at least 2 poll options.', 'error');
       setLoading(false);
       return;
     }
-
-    const isStory = contentType === 'story';
-    const expiresAt = isStory ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null;
 
     if (editId) {
       const postId = Number(editId);
@@ -263,7 +731,7 @@ async function handleCreateSubmit(event) {
           cta_url: ctaUrl,
           deadline_at: deadlineAt,
           batch_id: batchId,
-          poll_options: pollEnabled ? pollOptionTexts : null
+          poll_options: pollMetaJson
         })
         .eq('id', postId);
       if (error) {
@@ -288,11 +756,11 @@ async function handleCreateSubmit(event) {
         cta_url: ctaUrl,
         deadline_at: deadlineAt,
         batch_id: batchId,
-        is_story: isStory,
-        expires_at: expiresAt,
+        is_story: false,
+        expires_at: null,
         semester: getActiveSemesterLabel(),
         is_archived: false,
-        poll_options: pollEnabled ? pollOptionTexts : null
+        poll_options: pollMetaJson
       };
 
       const { data: insertedPost, error } = await insertPostWithFallback(postPayload);
@@ -314,7 +782,7 @@ async function handleCreateSubmit(event) {
         }
       }
 
-      showToast(isStory ? '24h Story posted!' : 'Notice published!', 'success');
+      showToast('Notice published!', 'success');
     }
 
     closeModal('modal-create');
@@ -398,7 +866,7 @@ async function syncPostPollOptions(postId, optionTexts) {
 /* ==================== ADMIN APPROVALS & DIRECTORY ==================== */
 
 export async function refreshPendingApprovalBadge() {
-  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+  if (!supabase || !isLevel3Unlocked()) return;
 
   try {
     const { count, error } = await supabase
@@ -420,20 +888,45 @@ function renderAdminList() {
   const listEl = document.getElementById('admin-list');
   const subtitleEl = document.getElementById('admin-subtitle');
   const trackerControls = document.getElementById('admin-trackers-controls');
+  const batchFilterEl = document.getElementById('admin-batch-filter');
+  const customCardEl = document.getElementById('custom-role-card');
+  const semesterPanelEl = document.getElementById('admin-semester-panel');
+  const resourcesPanelEl = document.getElementById('admin-resources-panel');
   if (!listEl) return;
 
-  const isCR = appState.profile?.role === 'CR';
+  const isCR = isLevel3Unlocked();
   if (subtitleEl) {
     if (adminTabMode === 'trackers') {
       subtitleEl.textContent = 'Create & monitor compliance checklists, forms & submissions';
+    } else if (adminTabMode === 'semester') {
+      subtitleEl.textContent = 'Create/switch semesters, bulk archive, poll visibility & passwords';
+    } else if (adminTabMode === 'resources') {
+      subtitleEl.textContent = 'Manage Faculty Directory, Sem Plan PDF, Formats & Search Filters';
     } else {
       subtitleEl.textContent = isCR
-        ? 'CR Super Admin: Approve students & assign ACR/BR roles'
-        : 'View-only Directory (Only CR can approve or edit roles)';
+        ? 'CR Super Admin: Approve students, assign roles, flags & custom rep'
+        : 'View-only Directory';
     }
   }
 
   trackerControls?.classList.toggle('hidden', adminTabMode !== 'trackers');
+  semesterPanelEl?.classList.toggle('hidden', adminTabMode !== 'semester');
+  resourcesPanelEl?.classList.toggle('hidden', adminTabMode !== 'resources');
+  customCardEl?.classList.toggle('hidden', adminTabMode !== 'directory' || !isCR);
+
+  const showMemberList = adminTabMode === 'pending' || adminTabMode === 'directory' || adminTabMode === 'trackers';
+  listEl.classList.toggle('hidden', !showMemberList);
+  batchFilterEl?.classList.toggle('hidden', !showMemberList);
+
+  if (adminTabMode === 'semester') {
+    renderAdminSemesterPanel();
+    return;
+  }
+
+  if (adminTabMode === 'resources') {
+    renderAdminResourcesPanel();
+    return;
+  }
 
   if (adminTabMode === 'trackers') {
     renderAdminTrackersList(listEl);
@@ -462,6 +955,9 @@ function renderAdminList() {
     .map((member) => {
       const batchCode = member.batches?.batch_code || appState.batchesById[member.batch_id] || '—';
       const isSelf = member.id === appState.profile.id;
+      const isCustomRep = Boolean(appState.appConfig?.custom_role_enabled) && appState.appConfig?.custom_role_user_id === member.id;
+      const showAuthControls = isCR && member.is_approved && (isAuthorityRole(member.role) || isCustomRep);
+      const allowedBatches = parseAllowedBatches(member.allowed_batches);
 
       return `
         <div class="admin-user-card" data-member-id="${escapeHtml(member.id)}">
@@ -471,6 +967,9 @@ function renderAdminList() {
                 <strong>${escapeHtml(member.full_name)}</strong>
                 <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
                 <span class="pill-badge pill-role-${escapeHtml(member.role)}">${escapeHtml(member.role)}</span>
+                ${member.ex_role_label ? `<span class="ex-rep-badge">${escapeHtml(member.ex_role_label)}</span>` : ''}
+                ${isCustomRep ? `<span class="pill-badge pill-accent">${escapeHtml(appState.appConfig?.custom_role_short_code || 'Custom')}</span>` : ''}
+                ${member.is_blocked ? `<span class="pill-badge pill-cat-Defaulter">Blocked</span>` : ''}
               </div>
               <div class="post-subline">${escapeHtml(member.email)}</div>
               <div class="post-subline">PRN: ${escapeHtml(member.prn)} · Roll: ${escapeHtml(member.roll_no)} · ${escapeHtml(member.mobile)}</div>
@@ -492,14 +991,40 @@ function renderAdminList() {
               ? `<div class="admin-user-controls">
                   <div class="post-tags">
                     <label class="muted-text" for="role-sel-${escapeHtml(member.id)}">Role:</label>
-                    <select id="role-sel-${escapeHtml(member.id)}" class="role-select" data-role-select="${escapeHtml(member.id)}">
+                    <select id="role-sel-${escapeHtml(member.id)}" class="role-select" data-role-select="${escapeHtml(member.id)}" data-prev-role="${escapeHtml(member.role)}">
                       <option value="student" ${member.role === 'student' ? 'selected' : ''}>student</option>
                       <option value="BR" ${member.role === 'BR' ? 'selected' : ''}>BR</option>
                       <option value="ACR" ${member.role === 'ACR' ? 'selected' : ''}>ACR</option>
                       <option value="CR" ${member.role === 'CR' ? 'selected' : ''}>CR</option>
                     </select>
                   </div>
-                  <button type="button" class="btn btn-danger btn-xs" data-revoke-user="${escapeHtml(member.id)}">Revoke</button>
+                  <div class="post-tags">
+                    <button type="button" class="btn btn-secondary btn-xs" data-blacklist-user="${escapeHtml(member.id)}" data-blocked="${member.is_blocked ? '1' : '0'}">${member.is_blocked ? 'Unblock' : 'Blacklist'}</button>
+                    <button type="button" class="btn btn-danger btn-xs" data-revoke-user="${escapeHtml(member.id)}">Revoke</button>
+                  </div>
+                </div>`
+              : ''
+          }
+
+          ${
+            showAuthControls
+              ? `<div class="card-box" style="margin-top: 8px; padding: 10px;" data-perms-box="${escapeHtml(member.id)}">
+                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Level 2 Flags &amp; Allowed Batches</div>
+                  <div class="flag-grid">
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_post" ${member.can_post !== false ? 'checked' : ''}/> Post</label>
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_story" ${member.can_story !== false ? 'checked' : ''}/> Story</label>
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_reel" ${member.can_reel !== false ? 'checked' : ''}/> Reel</label>
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_moderate" ${member.can_moderate !== false ? 'checked' : ''}/> Mod</label>
+                  </div>
+                  <div class="flag-grid" style="margin-top: 6px;">
+                    ${['ALL', 'B1', 'B2', 'B3']
+                      .map((bCode) => {
+                        const checked = allowedBatches.includes(bCode);
+                        return `<label class="flag-chip"><input type="checkbox" data-batch-perm="${bCode}" ${checked ? 'checked' : ''}/> ${bCode}</label>`;
+                      })
+                      .join('')}
+                  </div>
+                  <button type="button" class="btn btn-primary btn-xs" style="margin-top: 8px;" data-save-perms="${escapeHtml(member.id)}">Save Access</button>
                 </div>`
               : ''
           }
@@ -523,8 +1048,239 @@ function renderAdminList() {
   });
 
   listEl.querySelectorAll('[data-role-select]').forEach((select) => {
-    select.addEventListener('change', () => updateUserRole(select.dataset.roleSelect, select.value));
+    select.addEventListener('change', () => updateUserRole(select.dataset.roleSelect, select.value, select.dataset.prevRole));
   });
+
+  listEl.querySelectorAll('[data-blacklist-user]').forEach((btn) => {
+    btn.addEventListener('click', () => toggleUserBlacklist(btn.dataset.blacklistUser, btn.dataset.blocked !== '1'));
+  });
+
+  listEl.querySelectorAll('[data-save-perms]').forEach((btn) => {
+    btn.addEventListener('click', () => saveMemberPermissions(btn.dataset.savePerms));
+  });
+}
+
+async function saveMemberPermissions(userId) {
+  if (!supabase || !isLevel3Unlocked()) return;
+  const box = document.querySelector(`[data-perms-box="${userId}"]`);
+  if (!box) return;
+
+  const can_post = Boolean(box.querySelector('[data-flag="can_post"]')?.checked);
+  const can_story = Boolean(box.querySelector('[data-flag="can_story"]')?.checked);
+  const can_reel = Boolean(box.querySelector('[data-flag="can_reel"]')?.checked);
+  const can_moderate = Boolean(box.querySelector('[data-flag="can_moderate"]')?.checked);
+  const allowed_batches = Array.from(box.querySelectorAll('[data-batch-perm]:checked')).map(
+    (el) => el.dataset.batchPerm
+  );
+
+  setLoading(true);
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({
+        can_post,
+        can_story,
+        can_reel,
+        can_moderate,
+        allowed_batches
+      })
+      .eq('id', userId);
+    if (error) throw error;
+    await loadProfilesCache(true);
+    showToast('Authority permissions saved!', 'success');
+    await fetchAdminProfiles();
+  } catch (err) {
+    showToast(err.message || 'Could not update permissions.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+function renderCustomRoleCard() {
+  const card = document.getElementById('custom-role-card');
+  const statusEl = document.getElementById('custom-role-status');
+  const clearBtn = document.getElementById('btn-clear-custom-role');
+  const selectEl = document.getElementById('custom-role-user-select');
+  const enabledToggle = document.getElementById('custom-role-enabled-toggle');
+  const shortInput = document.getElementById('custom-role-short-code');
+  const fullInput = document.getElementById('custom-role-full-title');
+  const publicToggle = document.getElementById('custom-role-public-toggle');
+  if (!card) return;
+
+  const isCR = isLevel3Unlocked();
+  card.classList.toggle('hidden', !isCR || adminTabMode !== 'directory');
+  if (!isCR) return;
+
+  const cfg = appState.appConfig || {};
+  const enabled = Boolean(cfg.custom_role_enabled);
+  const appointedId = cfg.custom_role_user_id || null;
+  const appointedProfile = appointedId ? cachedProfiles.find((p) => p.id === appointedId) : null;
+  const shortCode = cfg.custom_role_short_code || cfg.custom_role_label || 'REP';
+  const fullTitle = cfg.custom_role_full_title || shortCode;
+
+  if (enabledToggle) enabledToggle.checked = enabled;
+  if (shortInput) shortInput.value = shortCode;
+  if (fullInput) fullInput.value = fullTitle;
+  if (publicToggle) publicToggle.checked = cfg.custom_role_public_identity !== false;
+
+  if (statusEl) {
+    statusEl.textContent = !enabled
+      ? 'Disabled (hidden from UI)'
+      : appointedProfile
+      ? `${appointedProfile.full_name} · ${fullTitle} (${shortCode})`
+      : 'Enabled (no student selected)';
+  }
+  clearBtn?.classList.toggle('hidden', !appointedId && !enabled);
+
+  if (selectEl) {
+    const candidates = cachedProfiles
+      .filter((p) => p.is_approved && p.role !== 'CR')
+      .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || '')));
+    selectEl.innerHTML = candidates
+      .map((p) => {
+        const b = appState.batchesById[p.batch_id] || '';
+        return `<option value="${escapeHtml(p.id)}" ${p.id === appointedId ? 'selected' : ''}>${escapeHtml(p.full_name)} (${escapeHtml(b)} · ${escapeHtml(p.roll_no || '')})</option>`;
+      })
+      .join('');
+  }
+}
+
+function renderAdminSemesterPanel() {
+  const activeEl = document.getElementById('active-semester-label');
+  const selectEl = document.getElementById('admin-global-semester-select');
+  const pollVisEl = document.getElementById('admin-global-poll-visibility');
+
+  const active = getActiveSemesterLabel();
+  const sems = getAvailableSemesters();
+
+  if (activeEl) activeEl.textContent = active;
+  if (selectEl) {
+    selectEl.innerHTML = sems
+      .map((s) => `<option value="${escapeHtml(s)}" ${s === active ? 'selected' : ''}>${escapeHtml(s)}</option>`)
+      .join('');
+  }
+  if (pollVisEl) {
+    pollVisEl.value = appState.appConfig?.poll_visibility_mode || 'authorities';
+  }
+}
+
+function renderAdminResourcesPanel() {
+  const cfg = appState.appConfig || {};
+  const semPlanEl = document.getElementById('admin-sem-plan-url');
+  if (semPlanEl) semPlanEl.value = cfg.semester_plan_url || '';
+
+  const facListEl = document.getElementById('admin-faculty-list');
+  const faculty = Array.isArray(cfg.faculty_directory) ? cfg.faculty_directory : [];
+  if (facListEl) {
+    facListEl.innerHTML = faculty.length
+      ? faculty
+          .map(
+            (f, idx) => `
+          <div class="result-link-card">
+            <div class="result-link-main">
+              <div class="result-link-title">${escapeHtml(f.name)} (${escapeHtml(f.subject)})</div>
+              <div class="post-subline">${escapeHtml(f.mobile || '—')} · ${escapeHtml(f.email || '—')}</div>
+            </div>
+            <button type="button" class="btn btn-danger btn-xs" data-remove-faculty="${idx}">Remove</button>
+          </div>
+        `
+          )
+          .join('')
+      : `<div class="muted-text" style="font-size:12px;">No faculty entries added yet.</div>`;
+
+    facListEl.querySelectorAll('[data-remove-faculty]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = faculty.filter((_, i) => i !== Number(btn.dataset.removeFaculty));
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ faculty_directory: next });
+          renderAdminResourcesPanel();
+          showToast('Faculty removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Failed to update faculty.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
+
+  const fmtListEl = document.getElementById('admin-format-list');
+  const formats = Array.isArray(cfg.format_links) ? cfg.format_links : [];
+  if (fmtListEl) {
+    fmtListEl.innerHTML = formats.length
+      ? formats
+          .map(
+            (f, idx) => `
+          <div class="result-link-card">
+            <div class="result-link-main">
+              <div class="result-link-title">${escapeHtml(f.title)}</div>
+              <div class="post-subline">${escapeHtml(f.category || 'Format')}</div>
+            </div>
+            <button type="button" class="btn btn-danger btn-xs" data-remove-format="${idx}">Remove</button>
+          </div>
+        `
+          )
+          .join('')
+      : `<div class="muted-text" style="font-size:12px;">No format links added yet.</div>`;
+
+    fmtListEl.querySelectorAll('[data-remove-format]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = formats.filter((_, i) => i !== Number(btn.dataset.removeFormat));
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ format_links: next });
+          renderAdminResourcesPanel();
+          showToast('Format removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Failed to remove format.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
+
+  const fltListEl = document.getElementById('admin-filter-levels-list');
+  const levels = Array.isArray(cfg.search_filter_levels) && cfg.search_filter_levels.length
+    ? cfg.search_filter_levels
+    : DEFAULT_SEARCH_FILTER_LEVELS;
+  if (fltListEl) {
+    fltListEl.innerHTML = levels
+      .map(
+        (lvl, idx) => `
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(lvl.name)}</div>
+            <div class="post-subline">${lvl.options?.length ? escapeHtml(lvl.options.join(', ')) : 'Auto from posts'}</div>
+          </div>
+          ${
+            lvl.id !== 'subject'
+              ? `<button type="button" class="btn btn-danger btn-xs" data-remove-filter-lvl="${idx}">Remove</button>`
+              : `<span class="pill-badge pill-batch">Core</span>`
+          }
+        </div>
+      `
+      )
+      .join('');
+
+    fltListEl.querySelectorAll('[data-remove-filter-lvl]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = levels.filter((_, i) => i !== Number(btn.dataset.removeFilterLvl));
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ search_filter_levels: next });
+          renderAdminResourcesPanel();
+          await loadSearchCatalog();
+          showToast('Sorting filter level removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Could not remove filter level.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
 }
 
 async function fetchAdminProfiles() {
@@ -543,7 +1299,8 @@ async function fetchAdminProfiles() {
         .order('created_at', { ascending: false }),
       supabase
         .from('task_completions')
-        .select('*')
+        .select('*'),
+      loadAppConfigCache(true)
     ]);
 
     if (profilesRes.error) throw profilesRes.error;
@@ -557,6 +1314,7 @@ async function fetchAdminProfiles() {
     cachedCrTasks = tasksRes.data || [];
     cachedTaskCompletions = completionsRes.data || [];
 
+    renderCustomRoleCard();
     renderAdminList();
     await refreshPendingApprovalBadge();
   } catch (err) {
@@ -963,22 +1721,62 @@ async function rejectPendingUser(userId) {
   }
 }
 
-async function updateUserRole(userId, newRole) {
+async function updateUserRole(userId, newRole, prevRole = '') {
   setLoading(true);
   try {
-    const { error } = await supabase
+    let exRoleLabel = null;
+    if (newRole === 'student') {
+      if (prevRole === 'BR') exRoleLabel = 'Ex-BR';
+      else if (prevRole === 'ACR') exRoleLabel = 'Ex-ACR';
+    }
+
+    let res = await supabase
       .from('profiles')
-      .update({ role: newRole })
+      .update({ role: newRole, ex_role_label: exRoleLabel })
       .eq('id', userId);
 
-    if (error) throw error;
-    showToast(`Role updated to ${newRole}.`, 'success');
+    if (res.error && String(res.error.message || '').includes('ex_role_label')) {
+      res = await supabase.from('profiles').update({ role: newRole }).eq('id', userId);
+    }
+    if (res.error) throw res.error;
+    await loadProfilesCache(true);
+    showToast(`Role updated to ${newRole}${exRoleLabel ? ` (${exRoleLabel})` : ''}.`, 'success');
     await fetchAdminProfiles();
   } catch (err) {
     showToast(err.message || 'Failed to update role.', 'error');
   } finally {
     setLoading(false);
   }
+}
+
+async function toggleUserBlacklist(userId, shouldBlock) {
+  setLoading(true);
+  try {
+    const { error } = await supabase
+      .from('profiles')
+      .update({ is_blocked: shouldBlock })
+      .eq('id', userId);
+    if (error) throw error;
+    await loadProfilesCache(true);
+    showToast(shouldBlock ? 'Student blacklisted from commenting.' : 'Student unblocked.', shouldBlock ? 'info' : 'success');
+    await fetchAdminProfiles();
+  } catch (err) {
+    showToast(err.message || 'Failed to update comment block.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function switchGlobalActiveSemester(nextLabel) {
+  const clean = String(nextLabel || '').trim();
+  if (!clean) return;
+  const list = getAvailableSemesters();
+  const nextList = Array.from(new Set([clean, ...list]));
+  await saveAppConfigFields({ active_semester: clean, semesters_list: nextList });
+  setActiveSemesterLabel(clean);
+  appState.viewingSemester = null;
+  renderAdminSemesterPanel();
+  await Promise.all([loadHomeFeed(), loadReelsFeed(), loadInboxTab(), loadSearchCatalog()]);
 }
 
 function suggestNextSemesterLabel(current) {
@@ -994,35 +1792,26 @@ async function handleArchiveCurrentSemester() {
 
   const currentSemester = getActiveSemesterLabel();
   const confirmed = window.confirm(
-    `Archive all current posts and trackers under "${currentSemester}"?\n\nThey will be hidden from students (with is_archived = true) but preserved in Supabase.`
+    `Bulk archive all active posts, reels, and trackers under "${currentSemester}"?\n\nThey will remain in Supabase for Search / archive browsing.`
   );
   if (!confirmed) return;
 
-  const suggested = suggestNextSemesterLabel(currentSemester);
-  const nextRaw = window.prompt('Enter the new active semester label:', suggested);
-  if (nextRaw === null) return;
-  const nextLabel = nextRaw.trim();
-  if (!nextLabel) {
-    showToast('Semester label cannot be empty.', 'error');
-    return;
-  }
-
   setLoading(true);
   try {
-    const [postsUpd, tasksUpd] = await Promise.all([
+    const [postsUpd, tasksUpd, reelsUpd] = await Promise.all([
       supabase.from('posts').update({ is_archived: true }).eq('is_archived', false),
-      supabase.from('cr_tasks').update({ is_archived: true }).eq('is_archived', false)
+      supabase.from('cr_tasks').update({ is_archived: true }).eq('is_archived', false),
+      supabase.from('reels').update({ is_archived: true }).eq('is_archived', false)
     ]);
 
     if (postsUpd.error) throw postsUpd.error;
     if (tasksUpd.error) throw tasksUpd.error;
+    if (reelsUpd.error && !String(reelsUpd.error.message || '').includes('is_archived')) {
+      throw reelsUpd.error;
+    }
 
-    setActiveSemesterLabel(nextLabel);
-    const semEl = document.getElementById('active-semester-label');
-    if (semEl) semEl.textContent = nextLabel;
-
-    showToast(`Archived previous semester. Active semester is now ${nextLabel}.`, 'success');
-    await Promise.all([fetchAdminProfiles(), loadHomeFeed(), loadSearchCatalog()]);
+    showToast(`Archived items from ${currentSemester}.`, 'success');
+    await Promise.all([fetchAdminProfiles(), loadHomeFeed(), loadReelsFeed(), loadSearchCatalog()]);
   } catch (err) {
     console.error('Archive semester error:', err.message, err.details);
     showToast(err.message || 'Could not archive semester.', 'error');
@@ -1031,13 +1820,13 @@ async function handleArchiveCurrentSemester() {
   }
 }
 
-export async function openAdminModal() {
-  if (!isAuthorityRole(appState.profile?.role)) return;
+export async function openAdminModal(initialTab = 'pending') {
+  if (!isLevel3Unlocked()) {
+    showToast('Unlock Level 3 (CR Superpowers) to open CR Master Control.', 'error');
+    return;
+  }
 
-  const isCR = appState.profile.role === 'CR';
-  document.getElementById('semester-management-card')?.classList.toggle('hidden', !isCR);
-
-  adminTabMode = isCR ? 'pending' : 'directory';
+  adminTabMode = initialTab || 'pending';
   document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
   document.querySelectorAll('#admin-view-tabs [data-admin-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.adminTab === adminTabMode);
@@ -1050,8 +1839,8 @@ export async function openAdminModal() {
 /* ==================== TIMETABLE MODAL (CR ONLY) ==================== */
 
 export function openTimetableModal(existingSlot = null, defaultBatch = 'B1', defaultDay = 'Monday') {
-  if (appState.profile?.role !== 'CR') {
-    showToast('Only the CR can edit the timetable.', 'error');
+  if (!isLevel2Unlocked() || appState.profile?.role !== 'CR') {
+    showToast('Unlock CR mode to edit the timetable.', 'error');
     return;
   }
 
@@ -1130,11 +1919,266 @@ export function initAdminModule() {
   });
 
   document.getElementById('form-create-content')?.addEventListener('submit', handleCreateSubmit);
+  document.getElementById('form-story-create')?.addEventListener('submit', handleStoryCreateSubmit);
+  document.getElementById('form-reel-create')?.addEventListener('submit', handleReelCreateSubmit);
+  document.getElementById('form-live-update')?.addEventListener('submit', handleLiveUpdateSubmit);
   document.getElementById('form-timetable')?.addEventListener('submit', handleTimetableSubmit);
   document.getElementById('form-create-tracker')?.addEventListener('submit', handleCreateTrackerSubmit);
 
+  document.getElementById('btn-reels-create')?.addEventListener('click', () => openReelCreateModal());
+  document.getElementById('btn-search-edit-filters')?.addEventListener('click', () => openAdminModal('resources'));
+
+  document.querySelectorAll('#reel-create-type-tabs [data-reel-kind]').forEach((btn) => {
+    btn.addEventListener('click', () => setReelModalTypeUI(btn.dataset.reelKind));
+  });
+
+  document.getElementById('btn-add-reel-cta')?.addEventListener('click', () => {
+    const current = collectReelCtaInputs();
+    if (current.length >= 4) {
+      showToast('Maximum 4 CTA buttons per Club Ad.', 'info');
+      return;
+    }
+    current.push({ label: '', url: '' });
+    renderReelCtaInputs(current);
+  });
+
   document.getElementById('create-poll-toggle')?.addEventListener('change', (event) => {
     document.getElementById('create-poll-options')?.classList.toggle('hidden', !event.target.checked);
+  });
+
+  document.getElementById('btn-add-poll-option')?.addEventListener('click', () => {
+    const listEl = document.getElementById('create-poll-list');
+    const confSelect = document.getElementById('create-poll-confidentiality');
+    if (!listEl) return;
+    const currentVals = Array.from(listEl.querySelectorAll('.create-poll-option-input')).map((i) => i.value);
+    if (currentVals.length >= 6) {
+      showToast('Maximum 6 poll options allowed.', 'info');
+      return;
+    }
+    currentVals.push('');
+    renderPollOptionInputs(currentVals, confSelect?.value || 'authorities');
+  });
+
+  document.getElementById('btn-assign-custom-role')?.addEventListener('click', async () => {
+    if (!isLevel3Unlocked()) return;
+    const enabled = Boolean(document.getElementById('custom-role-enabled-toggle')?.checked);
+    const shortCode = (document.getElementById('custom-role-short-code')?.value || '').trim() || 'REP';
+    const fullTitle = (document.getElementById('custom-role-full-title')?.value || '').trim() || shortCode;
+    const selectedId = document.getElementById('custom-role-user-select')?.value || null;
+    const publicIdentity = Boolean(document.getElementById('custom-role-public-toggle')?.checked);
+
+    setLoading(true);
+    try {
+      await saveAppConfigFields({
+        custom_role_enabled: enabled,
+        custom_role_short_code: shortCode,
+        custom_role_full_title: fullTitle,
+        custom_role_label: shortCode,
+        custom_role_user_id: selectedId,
+        custom_role_public_identity: publicIdentity
+      });
+      showToast('Custom 4th Post settings saved!', 'success');
+      await fetchAdminProfiles();
+    } catch (err) {
+      showToast(err.message || 'Could not save custom authority.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-clear-custom-role')?.addEventListener('click', async () => {
+    if (!isLevel3Unlocked()) return;
+    setLoading(true);
+    try {
+      await saveAppConfigFields({
+        custom_role_enabled: false,
+        custom_role_user_id: null
+      });
+      showToast('Custom 4th Post cleared and hidden.', 'info');
+      await fetchAdminProfiles();
+    } catch (err) {
+      showToast(err.message || 'Could not clear custom authority.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-switch-global-semester')?.addEventListener('click', async () => {
+    if (!isLevel3Unlocked()) return;
+    const chosen = document.getElementById('admin-global-semester-select')?.value;
+    if (!chosen) return;
+    setLoading(true);
+    try {
+      await switchGlobalActiveSemester(chosen);
+      showToast(`Global active semester switched to ${chosen}.`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not switch global semester.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-create-semester')?.addEventListener('click', async () => {
+    if (!isLevel3Unlocked()) return;
+    const raw = document.getElementById('admin-new-semester-input')?.value.trim();
+    const label = raw || suggestNextSemesterLabel(getActiveSemesterLabel());
+    setLoading(true);
+    try {
+      await switchGlobalActiveSemester(label);
+      const inp = document.getElementById('admin-new-semester-input');
+      if (inp) inp.value = '';
+      showToast(`Created & switched active semester to ${label}!`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not create semester.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-save-poll-visibility')?.addEventListener('click', async () => {
+    if (!isLevel3Unlocked()) return;
+    const mode = document.getElementById('admin-global-poll-visibility')?.value || 'authorities';
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ poll_visibility_mode: mode });
+      showToast('Global poll voter visibility updated!', 'success');
+      await loadHomeFeed();
+    } catch (err) {
+      showToast(err.message || 'Could not update poll visibility.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-update-tier-passwords')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const tier = Number(document.getElementById('admin-pass-tier-select')?.value || 2);
+    const newPass = document.getElementById('admin-pass-new-input')?.value || '';
+    if (newPass.length < 4) {
+      showToast('Password must be at least 4 characters.', 'error');
+      return;
+    }
+    setLoading(true);
+    try {
+      const { error } = await supabase.rpc('update_tier_password', {
+        p_tier: tier,
+        p_new_password: newPass
+      });
+      if (error) throw error;
+      document.getElementById('admin-pass-new-input').value = '';
+      showToast(`Level ${tier} password updated!`, 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not update tier password.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-sem-plan-url')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const raw = document.getElementById('admin-sem-plan-url')?.value.trim() || '';
+    const safe = raw ? sanitizeExternalUrl(raw) : '';
+    if (raw && !safe) {
+      showToast('Semester Plan link must start with https:// or http://.', 'error');
+      return;
+    }
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ semester_plan_url: safe });
+      showToast('Semester Plan PDF link saved!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not save Semester Plan URL.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-add-faculty')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const name = document.getElementById('faculty-name')?.value.trim() || '';
+    const subject = document.getElementById('faculty-subject')?.value.trim() || '';
+    const mobile = document.getElementById('faculty-mobile')?.value.trim() || '';
+    const email = document.getElementById('faculty-email')?.value.trim() || '';
+    if (!name || !subject) return;
+
+    const current = Array.isArray(appState.appConfig?.faculty_directory) ? appState.appConfig.faculty_directory : [];
+    const next = [...current, { id: String(Date.now()), name, subject, mobile, email }];
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ faculty_directory: next });
+      document.getElementById('form-add-faculty')?.reset();
+      renderAdminResourcesPanel();
+      showToast('Faculty added to directory!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not add faculty.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-add-format-link')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const title = document.getElementById('format-title')?.value.trim() || '';
+    const category = document.getElementById('format-category')?.value.trim() || 'Format';
+    const url = sanitizeExternalUrl(document.getElementById('format-url')?.value.trim() || '');
+    if (!title || !url) {
+      showToast('Enter a valid format title and Drive URL.', 'error');
+      return;
+    }
+
+    const current = Array.isArray(appState.appConfig?.format_links) ? appState.appConfig.format_links : [];
+    const next = [...current, { id: String(Date.now()), title, category, url }];
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ format_links: next });
+      document.getElementById('form-add-format-link')?.reset();
+      renderAdminResourcesPanel();
+      showToast('Compulsory Format link added!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not add format link.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-add-search-filter')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const name = document.getElementById('filter-level-name')?.value.trim() || '';
+    const rawOpts = document.getElementById('filter-level-options')?.value || '';
+    const options = rawOpts
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!name || !options.length) return;
+
+    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const current = Array.isArray(appState.appConfig?.search_filter_levels) && appState.appConfig.search_filter_levels.length
+      ? [...appState.appConfig.search_filter_levels]
+      : [...DEFAULT_SEARCH_FILTER_LEVELS];
+    const existingIdx = current.findIndex((l) => l.name.toLowerCase() === name.toLowerCase());
+    if (existingIdx >= 0) {
+      current[existingIdx] = { ...current[existingIdx], options };
+    } else {
+      current.push({ id: key, name, key, options });
+    }
+
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ search_filter_levels: current });
+      document.getElementById('form-add-search-filter')?.reset();
+      renderAdminResourcesPanel();
+      await loadSearchCatalog();
+      showToast('Search filter level saved!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not save search filter level.', 'error');
+    } finally {
+      setLoading(false);
+    }
   });
 
   document.getElementById('btn-open-create-tracker')?.addEventListener('click', () => {
