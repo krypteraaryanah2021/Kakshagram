@@ -242,7 +242,12 @@
           <div class="panel-pad">
             <div id="profile-card" class="profile-card"></div>
 
-            <div class="timetable-section">
+            <div class="segmented-control" id="profile-sub-tabs">
+              <button type="button" class="seg-btn active" data-profile-tab="timetable">Timetable</button>
+              <button type="button" class="seg-btn" data-profile-tab="saved">Saved</button>
+            </div>
+
+            <div id="profile-timetable-panel" class="timetable-section">
               <div class="panel-title-row">
                 <div>
                   <h3 class="panel-title">Batch Timetable</h3>
@@ -267,6 +272,10 @@
               </div>
 
               <div id="timetable-list" class="timetable-list"></div>
+            </div>
+
+            <div id="profile-saved-panel" class="hidden">
+              <div id="saved-posts-list" class="feed-list"></div>
             </div>
           </div>
         </section>
@@ -440,6 +449,21 @@
         <button type="button" class="modal-close" data-close-modal="modal-admin" aria-label="Close">&times;</button>
       </div>
 
+      <!-- CR Semester Management Card -->
+      <div id="semester-management-card" class="semester-card hidden">
+        <div class="semester-card-top">
+          <div>
+            <span class="filter-label" style="margin-bottom: 2px;">Semester Management</span>
+            <div class="semester-active-row">
+              <span>Active:</span>
+              <span id="active-semester-label" class="pill-badge pill-accent">SY-Sem4</span>
+            </div>
+          </div>
+          <button id="btn-archive-semester" type="button" class="btn btn-danger btn-xs">Archive Current Semester</button>
+        </div>
+        <p class="post-subline">Hides current posts &amp; trackers from students without deleting them from Supabase.</p>
+      </div>
+
       <div class="segmented-control" id="admin-view-tabs">
         <button type="button" class="seg-btn active" data-admin-tab="pending">Pending</button>
         <button type="button" class="seg-btn" data-admin-tab="directory">Directory</button>
@@ -502,6 +526,30 @@
       </div>
 
       <div id="admin-list" class="admin-list"></div>
+    </div>
+  </div>
+
+  <!-- Comments & Moderation Sheet Modal -->
+  <div id="modal-comments" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="comments-modal-title">
+    <div class="modal-sheet modal-sheet-tall comments-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="comments-modal-title">Comments</h3>
+          <p id="comments-modal-subtitle" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-comments" aria-label="Close">&times;</button>
+      </div>
+
+      <div id="comments-list" class="comments-list"></div>
+
+      <div id="comment-blocked-banner" class="alert-banner hidden" role="alert" style="margin-top: 10px; margin-bottom: 0;">
+        You have been blocked from commenting by a class representative.
+      </div>
+
+      <form id="form-add-comment" class="comment-composer">
+        <input id="comment-input" type="text" required minlength="1" maxlength="500" placeholder="Add a comment..." autocomplete="off" />
+        <button type="submit" class="btn btn-primary btn-sm">Post</button>
+      </form>
     </div>
   </div>
 

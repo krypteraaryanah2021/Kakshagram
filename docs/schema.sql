@@ -38,12 +38,14 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   role VARCHAR(10) NOT NULL DEFAULT 'student'
     CONSTRAINT chk_profile_role CHECK (role IN ('student', 'BR', 'ACR', 'CR')),
   is_approved BOOLEAN NOT NULL DEFAULT FALSE,
+  is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
   avatar_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Safe migration if profiles table already exists
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS is_blocked BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- 1.3 Posts & Stories (Notices, Posters, Deadlines, Drive Links, 24h Stories)
 CREATE TABLE IF NOT EXISTS public.posts (
@@ -62,6 +64,8 @@ CREATE TABLE IF NOT EXISTS public.posts (
   batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
   is_story BOOLEAN NOT NULL DEFAULT FALSE,
   expires_at TIMESTAMPTZ,
+  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  semester_label VARCHAR(40) NOT NULL DEFAULT 'SY-Sem4',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   CONSTRAINT chk_story_expiry CHECK (
     (is_story = FALSE) OR (is_story = TRUE AND expires_at IS NOT NULL)
@@ -73,6 +77,8 @@ ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS image_url TEXT;
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS cta_label VARCHAR(80);
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS cta_url TEXT;
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS semester_label VARCHAR(40) NOT NULL DEFAULT 'SY-Sem4';
 
 -- 1.4 Reels (Unlisted YouTube Shorts Academic Clips)
 CREATE TABLE IF NOT EXISTS public.reels (
@@ -127,6 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_target_role_status ON public.tasks(target_r
 
 -- Additional supporting indexes for common feed & timetable queries
 CREATE INDEX IF NOT EXISTS idx_posts_story_created ON public.posts(is_story, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_posts_archived ON public.posts(is_archived, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_posts_deadline_at ON public.posts(deadline_at) WHERE deadline_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_timetable_batch_day ON public.timetable(batch_id, day_of_week);
 
@@ -204,6 +211,19 @@ AS $$
   LIMIT 1;
 $$;
 
+CREATE OR REPLACE FUNCTION public.is_user_blocked()
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT COALESCE(
+    (SELECT is_blocked FROM public.profiles WHERE id = auth.uid() LIMIT 1),
+    FALSE
+  );
+$$;
+
 -- ----------------------------------------------------------------------------
 -- 5. ROW-LEVEL SECURITY (RLS) POLICIES
 -- ----------------------------------------------------------------------------
@@ -268,7 +288,21 @@ CREATE POLICY "profiles_update_own_avatar"
     AND public.is_approved_user()
   );
 
--- Prevent non-CR users from modifying protected profile fields during self-update
+DROP POLICY IF EXISTS "profiles_update_acr_block" ON public.profiles;
+CREATE POLICY "profiles_update_acr_block"
+  ON public.profiles
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.get_my_role() = 'ACR'
+    AND role = 'student'
+  )
+  WITH CHECK (
+    public.get_my_role() = 'ACR'
+    AND role = 'student'
+  );
+
+-- Prevent non-CR users from modifying protected profile fields
 CREATE OR REPLACE FUNCTION public.protect_profile_fields()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -290,7 +324,13 @@ BEGIN
      OR NEW.mobile IS DISTINCT FROM OLD.mobile
      OR NEW.role IS DISTINCT FROM OLD.role
      OR NEW.is_approved IS DISTINCT FROM OLD.is_approved THEN
-    RAISE EXCEPTION 'Only CR can modify protected profile fields; students may only update avatar_url.';
+    RAISE EXCEPTION 'Only CR can modify protected profile fields.';
+  END IF;
+
+  -- Only CR and ACR can change is_blocked
+  IF NEW.is_blocked IS DISTINCT FROM OLD.is_blocked
+     AND public.get_my_role() <> 'ACR' THEN
+    RAISE EXCEPTION 'Only CR or ACR can block or unblock students.';
   END IF;
 
   RETURN NEW;
@@ -527,10 +567,16 @@ CREATE TABLE IF NOT EXISTS public.cr_tasks (
   form_url TEXT,
   batch_id INTEGER NOT NULL REFERENCES public.batches(id) ON DELETE RESTRICT,
   deadline_at TIMESTAMPTZ,
+  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  semester_label VARCHAR(40) NOT NULL DEFAULT 'SY-Sem4',
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE public.cr_tasks ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.cr_tasks ADD COLUMN IF NOT EXISTS semester_label VARCHAR(40) NOT NULL DEFAULT 'SY-Sem4';
+
 CREATE INDEX IF NOT EXISTS idx_cr_tasks_batch_deadline ON public.cr_tasks(batch_id, deadline_at);
+CREATE INDEX IF NOT EXISTS idx_cr_tasks_archived ON public.cr_tasks(is_archived, created_at DESC);
 
 -- 6.4 Student Tracker Completions
 CREATE TABLE IF NOT EXISTS public.task_completions (
@@ -658,6 +704,156 @@ CREATE POLICY "task_completions_delete_own"
   FOR DELETE
   TO authenticated
   USING (public.is_approved_user() AND user_id = auth.uid());
+
+-- ----------------------------------------------------------------------------
+-- 7. INSTAGRAM INTERACTIONS, MODERATION & SEMESTER ARCHIVING
+-- ----------------------------------------------------------------------------
+
+-- 7.1 Post Likes
+CREATE TABLE IF NOT EXISTS public.post_likes (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_post_like_per_user UNIQUE (post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_likes_post_id ON public.post_likes(post_id);
+
+-- 7.2 Post Comments
+CREATE TABLE IF NOT EXISTS public.post_comments (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  body TEXT NOT NULL
+    CONSTRAINT chk_comment_nonempty CHECK (LENGTH(TRIM(body)) >= 1),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_comments_post_id ON public.post_comments(post_id, created_at ASC);
+
+-- 7.3 Post Acknowledgements ("Seen / Got It")
+CREATE TABLE IF NOT EXISTS public.post_acknowledgements (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_post_ack_per_user UNIQUE (post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_post_acks_post_id ON public.post_acknowledgements(post_id);
+
+-- 7.4 Saved / Bookmarked Posts
+CREATE TABLE IF NOT EXISTS public.saved_posts (
+  id SERIAL PRIMARY KEY,
+  post_id INTEGER NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_saved_post_per_user UNIQUE (post_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_saved_posts_user_id ON public.saved_posts(user_id, created_at DESC);
+
+-- 7.5 App Settings (Active Semester Label)
+CREATE TABLE IF NOT EXISTS public.app_settings (
+  key VARCHAR(60) PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.app_settings (key, value)
+VALUES ('active_semester', 'SY-Sem4')
+ON CONFLICT (key) DO NOTHING;
+
+-- RLS for Interactions & Settings
+ALTER TABLE public.post_likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.post_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.post_acknowledgements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.saved_posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+
+-- post_likes
+DROP POLICY IF EXISTS "post_likes_select_approved" ON public.post_likes;
+CREATE POLICY "post_likes_select_approved"
+  ON public.post_likes FOR SELECT TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "post_likes_insert_own" ON public.post_likes;
+CREATE POLICY "post_likes_insert_own"
+  ON public.post_likes FOR INSERT TO authenticated
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "post_likes_delete_own" ON public.post_likes;
+CREATE POLICY "post_likes_delete_own"
+  ON public.post_likes FOR DELETE TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
+-- post_comments
+DROP POLICY IF EXISTS "post_comments_select_approved" ON public.post_comments;
+CREATE POLICY "post_comments_select_approved"
+  ON public.post_comments FOR SELECT TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "post_comments_insert_unblocked" ON public.post_comments;
+CREATE POLICY "post_comments_insert_unblocked"
+  ON public.post_comments FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_approved_user()
+    AND user_id = auth.uid()
+    AND NOT public.is_user_blocked()
+  );
+
+DROP POLICY IF EXISTS "post_comments_delete_mod_or_owner" ON public.post_comments;
+CREATE POLICY "post_comments_delete_mod_or_owner"
+  ON public.post_comments FOR DELETE TO authenticated
+  USING (
+    public.get_my_role() IN ('CR', 'ACR', 'BR')
+    OR (public.is_approved_user() AND user_id = auth.uid())
+  );
+
+-- post_acknowledgements
+DROP POLICY IF EXISTS "post_acks_select_approved" ON public.post_acknowledgements;
+CREATE POLICY "post_acks_select_approved"
+  ON public.post_acknowledgements FOR SELECT TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "post_acks_insert_own" ON public.post_acknowledgements;
+CREATE POLICY "post_acks_insert_own"
+  ON public.post_acknowledgements FOR INSERT TO authenticated
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "post_acks_delete_own" ON public.post_acknowledgements;
+CREATE POLICY "post_acks_delete_own"
+  ON public.post_acknowledgements FOR DELETE TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
+-- saved_posts
+DROP POLICY IF EXISTS "saved_posts_select_own" ON public.saved_posts;
+CREATE POLICY "saved_posts_select_own"
+  ON public.saved_posts FOR SELECT TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "saved_posts_insert_own" ON public.saved_posts;
+CREATE POLICY "saved_posts_insert_own"
+  ON public.saved_posts FOR INSERT TO authenticated
+  WITH CHECK (public.is_approved_user() AND user_id = auth.uid());
+
+DROP POLICY IF EXISTS "saved_posts_delete_own" ON public.saved_posts;
+CREATE POLICY "saved_posts_delete_own"
+  ON public.saved_posts FOR DELETE TO authenticated
+  USING (public.is_approved_user() AND user_id = auth.uid());
+
+-- app_settings
+DROP POLICY IF EXISTS "app_settings_select_approved" ON public.app_settings;
+CREATE POLICY "app_settings_select_approved"
+  ON public.app_settings FOR SELECT TO authenticated
+  USING (public.is_approved_user());
+
+DROP POLICY IF EXISTS "app_settings_write_cr_only" ON public.app_settings;
+CREATE POLICY "app_settings_write_cr_only"
+  ON public.app_settings FOR ALL TO authenticated
+  USING (public.get_my_role() = 'CR')
+  WITH CHECK (public.get_my_role() = 'CR');
 
 -- ============================================================================
 -- BOOTSTRAP FIRST CR (Run manually after your CR signs up & submits onboarding):

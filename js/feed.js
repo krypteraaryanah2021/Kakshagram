@@ -4,6 +4,7 @@ import {
   escapeHtml,
   formatCompactTimeAgo,
   formatCountdown,
+  formatLongTimeAgo,
   formatTimeAgo,
   getInitials,
   isAuthorityRole,
@@ -32,6 +33,12 @@ let cachedPollVotesByPost = new Map();
 let cachedHomeTrackers = [];
 let myCompletedTaskIds = new Set();
 let showCompletedHomeTrackers = false;
+
+let cachedLikesByPost = new Map();
+let cachedCommentsCountByPost = new Map();
+let cachedAcksByPost = new Map();
+let mySavedPostIds = new Set();
+let activeCommentsPostId = null;
 
 let searchBatchFilter = 'ALL_FILTER';
 let searchSubjectFilter = 'ALL';
@@ -299,6 +306,7 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
           .from('posts')
           .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
           .eq('is_story', false)
+          .eq('is_archived', false)
           .order('created_at', { ascending: false })
           .limit(60),
         supabase
@@ -1012,11 +1020,500 @@ async function openPollVotersModal(postId) {
   }
 }
 
+/* ==================== POST INTERACTIONS, COMMENTS & MODERATION ==================== */
+
+const VERIFIED_BADGE_SVG = `
+  <svg viewBox="0 0 24 24" class="verified-badge-svg" aria-label="Verified Representative" title="Verified">
+    <path fill="currentColor" d="M12 2l2.39 1.98 3.06-.34 1.15 2.86 2.86 1.15-.34 3.06L23 12l-1.98 2.39.34 3.06-2.86 1.15-1.15 2.86-3.06-.34L12 22l-2.39-1.98-3.06.34-1.15-2.86-2.86-1.15.34-3.06L1 12l1.98-2.39-.34-3.06 2.86-1.15 1.15-2.86 3.06.34L12 2zm-1.2 13.4l5.2-5.2-1.4-1.4-3.8 3.8-1.8-1.8-1.4 1.4 3.2 3.2z"/>
+  </svg>
+`;
+
+async function loadPostInteractions(postIds) {
+  cachedLikesByPost = new Map();
+  cachedCommentsCountByPost = new Map();
+  cachedAcksByPost = new Map();
+  mySavedPostIds = new Set();
+
+  if (!postIds.length || !appState.profile) return;
+
+  const [likesRes, commentsRes, acksRes, savedRes] = await Promise.all([
+    supabase.from('post_likes').select('id, post_id, user_id').in('post_id', postIds),
+    supabase.from('post_comments').select('id, post_id').in('post_id', postIds),
+    supabase.from('post_acknowledgements').select('id, post_id, user_id').in('post_id', postIds),
+    supabase.from('saved_posts').select('post_id').eq('user_id', appState.profile.id)
+  ]);
+
+  if (likesRes.error) throw likesRes.error;
+  if (commentsRes.error) throw commentsRes.error;
+  if (acksRes.error) throw acksRes.error;
+  if (savedRes.error) throw savedRes.error;
+
+  (likesRes.data || []).forEach((row) => {
+    if (!cachedLikesByPost.has(row.post_id)) cachedLikesByPost.set(row.post_id, []);
+    cachedLikesByPost.get(row.post_id).push(row);
+  });
+
+  (commentsRes.data || []).forEach((row) => {
+    cachedCommentsCountByPost.set(row.post_id, (cachedCommentsCountByPost.get(row.post_id) || 0) + 1);
+  });
+
+  (acksRes.data || []).forEach((row) => {
+    if (!cachedAcksByPost.has(row.post_id)) cachedAcksByPost.set(row.post_id, []);
+    cachedAcksByPost.get(row.post_id).push(row);
+  });
+
+  (savedRes.data || []).forEach((row) => {
+    mySavedPostIds.add(row.post_id);
+  });
+}
+
+function rerenderVisiblePostContainers() {
+  const feedList = document.getElementById('feed-list');
+  if (feedList && cachedPosts.length) {
+    feedList.innerHTML = cachedPosts.map(renderPostCardHtml).join('');
+    bindPostCardActions(feedList, cachedPosts);
+  }
+  if (appState.activeTab === 'search') {
+    renderSearchResults();
+  }
+  if (appState.activeTab === 'profile') {
+    const savedList = document.getElementById('saved-posts-list');
+    const savedPanel = document.getElementById('profile-saved-panel');
+    if (savedList && savedPanel && !savedPanel.classList.contains('hidden')) {
+      loadSavedPostsInto(savedList);
+    }
+  }
+}
+
+async function togglePostLike(postId) {
+  if (!supabase || !appState.profile) return;
+  const likes = cachedLikesByPost.get(postId) || [];
+  const existing = likes.find((l) => l.user_id === appState.profile.id);
+
+  try {
+    if (existing) {
+      const { error } = await supabase.from('post_likes').delete().eq('id', existing.id);
+      if (error) throw error;
+      cachedLikesByPost.set(postId, likes.filter((l) => l.id !== existing.id));
+    } else {
+      const { data, error } = await supabase
+        .from('post_likes')
+        .insert({ post_id: postId, user_id: appState.profile.id })
+        .select('id, post_id, user_id')
+        .single();
+      if (error) throw error;
+      cachedLikesByPost.set(postId, [...likes, data]);
+    }
+    rerenderVisiblePostContainers();
+  } catch (err) {
+    showToast(err.message || 'Could not update like.', 'error');
+  }
+}
+
+async function togglePostAcknowledgement(postId) {
+  if (!supabase || !appState.profile) return;
+  const acks = cachedAcksByPost.get(postId) || [];
+  const existing = acks.find((a) => a.user_id === appState.profile.id);
+
+  try {
+    if (existing) {
+      const { error } = await supabase.from('post_acknowledgements').delete().eq('id', existing.id);
+      if (error) throw error;
+      cachedAcksByPost.set(postId, acks.filter((a) => a.id !== existing.id));
+      showToast('Acknowledgement removed.', 'info');
+    } else {
+      const { data, error } = await supabase
+        .from('post_acknowledgements')
+        .insert({ post_id: postId, user_id: appState.profile.id })
+        .select('id, post_id, user_id')
+        .single();
+      if (error) throw error;
+      cachedAcksByPost.set(postId, [...acks, data]);
+      showToast('Marked as Seen / Got It!', 'success');
+    }
+    rerenderVisiblePostContainers();
+  } catch (err) {
+    showToast(err.message || 'Could not update acknowledgement.', 'error');
+  }
+}
+
+async function toggleSavedPost(postId) {
+  if (!supabase || !appState.profile) return;
+  const alreadySaved = mySavedPostIds.has(postId);
+
+  try {
+    if (alreadySaved) {
+      const { error } = await supabase
+        .from('saved_posts')
+        .delete()
+        .eq('post_id', postId)
+        .eq('user_id', appState.profile.id);
+      if (error) throw error;
+      mySavedPostIds.delete(postId);
+      showToast('Removed from Saved.', 'info');
+    } else {
+      const { error } = await supabase
+        .from('saved_posts')
+        .insert({ post_id: postId, user_id: appState.profile.id });
+      if (error) throw error;
+      mySavedPostIds.add(postId);
+      showToast('Saved to Profile!', 'success');
+    }
+    rerenderVisiblePostContainers();
+  } catch (err) {
+    showToast(err.message || 'Could not update Saved posts.', 'error');
+  }
+}
+
+async function sharePostToWhatsApp(post) {
+  if (!post) return;
+  const authorName = post.profiles?.full_name || 'Class Authority';
+  const authorRole = post.profiles?.role || 'CR';
+  const link = sanitizeExternalUrl(post.cta_url) || sanitizeExternalUrl(post.drive_url);
+
+  const lines = [
+    `*${post.title}*`,
+    `By ${authorName} (${authorRole}) · #${post.subject_tag}`,
+    '',
+    post.body || ''
+  ];
+  if (link) {
+    lines.push('', `Link: ${link}`);
+  }
+  const shareText = lines.join('\n').trim();
+  const waUrl = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(shareText);
+    }
+  } catch {
+    // Clipboard fallback is non-blocking
+  }
+
+  const opened = window.open(waUrl, '_blank', 'noopener,noreferrer');
+  if (!opened) {
+    showToast('Copied WhatsApp text to clipboard!', 'success');
+  }
+}
+
+async function openAcknowledgementsModal(postId) {
+  if (!supabase || !isAuthorityRole(appState.profile?.role)) return;
+  const post = cachedPosts.find((p) => p.id === postId);
+  if (!post) return;
+
+  const titleEl = document.getElementById('voters-modal-title');
+  const summaryEl = document.getElementById('voters-modal-summary');
+  const bodyEl = document.getElementById('voters-modal-body');
+
+  if (titleEl) titleEl.textContent = `${post.title} — Seen / Got It`;
+  if (summaryEl) summaryEl.textContent = 'Loading acknowledgement status...';
+  if (bodyEl) bodyEl.innerHTML = '';
+  openModal('modal-voters');
+
+  setLoading(true);
+  try {
+    const [acksRes, profilesRes] = await Promise.all([
+      supabase.from('post_acknowledgements').select('*').eq('post_id', postId),
+      supabase
+        .from('profiles')
+        .select('id, full_name, roll_no, batch_id, batches(batch_code)')
+        .eq('is_approved', true)
+    ]);
+
+    if (acksRes.error) throw acksRes.error;
+    if (profilesRes.error) throw profilesRes.error;
+
+    const acks = acksRes.data || [];
+    const postBatchCode = post.batches?.batch_code || appState.batchesById[post.batch_id] || 'ALL';
+
+    const targetStudents = (profilesRes.data || [])
+      .filter((p) => postBatchCode === 'ALL' || p.batch_id === post.batch_id)
+      .sort((a, b) => {
+        const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
+          numeric: true,
+          sensitivity: 'base'
+        });
+        return cmp !== 0 ? cmp : String(a.full_name || '').localeCompare(String(b.full_name || ''));
+      });
+
+    const ackUserIds = new Set(acks.map((a) => a.user_id));
+    const seenList = targetStudents.filter((s) => ackUserIds.has(s.id));
+    const notSeenList = targetStudents.filter((s) => !ackUserIds.has(s.id));
+
+    if (summaryEl) {
+      summaryEl.textContent = `${seenList.length} seen · ${notSeenList.length} pending (${postBatchCode})`;
+    }
+
+    const renderGroup = (title, pillClass, rows, emptyMsg) => `
+      <div class="voters-group-card">
+        <div class="voters-group-title">
+          <span>${escapeHtml(title)}</span>
+          <span class="pill-badge ${pillClass}">${rows.length}</span>
+        </div>
+        ${
+          rows.length
+            ? rows
+                .map((s) => {
+                  const batch = s.batches?.batch_code || appState.batchesById[s.batch_id] || '—';
+                  return `
+                    <div class="voters-row">
+                      <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
+                      <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
+                    </div>
+                  `;
+                })
+                .join('')
+            : `<div class="muted-text">${escapeHtml(emptyMsg)}</div>`
+        }
+      </div>
+    `;
+
+    if (bodyEl) {
+      bodyEl.innerHTML =
+        renderGroup('Not Acknowledged Yet', 'pill-deadline', notSeenList, `All students in ${postBatchCode} have acknowledged!`) +
+        renderGroup('Seen / Got It', 'pill-subject', seenList, 'No acknowledgements yet.');
+    }
+  } catch (err) {
+    showToast(err.message || 'Failed to load acknowledgements.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function refreshMyBlockedFlag() {
+  if (!supabase || !appState.profile) return;
+  const { data } = await supabase
+    .from('profiles')
+    .select('is_blocked')
+    .eq('id', appState.profile.id)
+    .maybeSingle();
+  if (data) {
+    appState.profile.is_blocked = Boolean(data.is_blocked);
+  }
+}
+
+async function openCommentsModal(postId, postsSource = cachedPosts) {
+  if (!supabase || !appState.profile) return;
+  activeCommentsPostId = postId;
+
+  const post = postsSource.find((p) => p.id === postId) || cachedPosts.find((p) => p.id === postId);
+  const titleEl = document.getElementById('comments-modal-title');
+  const subtitleEl = document.getElementById('comments-modal-subtitle');
+  if (titleEl) titleEl.textContent = post ? post.title : 'Comments';
+  if (subtitleEl) subtitleEl.textContent = 'Loading comments...';
+
+  openModal('modal-comments');
+  await Promise.all([refreshMyBlockedFlag(), fetchAndRenderComments(postId)]);
+}
+
+async function fetchAndRenderComments(postId) {
+  const listEl = document.getElementById('comments-list');
+  const subtitleEl = document.getElementById('comments-modal-subtitle');
+  const blockedBanner = document.getElementById('comment-blocked-banner');
+  const composerForm = document.getElementById('form-add-comment');
+
+  const isBlocked = Boolean(appState.profile?.is_blocked);
+  blockedBanner?.classList.toggle('hidden', !isBlocked);
+  composerForm?.classList.toggle('hidden', isBlocked);
+
+  setLoading(true);
+  try {
+    const { data, error } = await supabase
+      .from('post_comments')
+      .select('*, profiles(id, full_name, role, avatar_url, is_blocked)')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true });
+
+    if (error) throw error;
+    const comments = data || [];
+    cachedCommentsCountByPost.set(postId, comments.length);
+    rerenderVisiblePostContainers();
+
+    if (subtitleEl) {
+      subtitleEl.textContent = `${comments.length} comment${comments.length === 1 ? '' : 's'}`;
+    }
+
+    if (!listEl) return;
+    if (!comments.length) {
+      listEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">No comments yet</div>
+          <p>Start the conversation below.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const myRole = appState.profile?.role;
+    const canDeleteAny = isAuthorityRole(myRole);
+    const canBlockStudents = myRole === 'CR' || myRole === 'ACR';
+
+    listEl.innerHTML = comments
+      .map((c) => {
+        const authorName = c.profiles?.full_name || 'Student';
+        const authorRole = c.profiles?.role || 'student';
+        const avatarUrl = sanitizeAvatarUrl(c.profiles?.avatar_url);
+        const authorBlocked = Boolean(c.profiles?.is_blocked);
+        const showDelete = canDeleteAny || c.user_id === appState.profile?.id;
+        const showBlock = canBlockStudents && authorRole === 'student' && c.user_id !== appState.profile?.id;
+
+        return `
+          <div class="comment-row" data-comment-id="${c.id}">
+            <div class="comment-left">
+              <div class="avatar-circle" style="width: 30px; height: 30px; font-size: 11px;">
+                ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorName)}" />` : escapeHtml(getInitials(authorName))}
+              </div>
+              <div class="comment-body-wrap">
+                <div class="post-author-line">
+                  <span class="author-name" style="font-size: 12.5px;">${escapeHtml(authorName)}</span>
+                  ${isAuthorityRole(authorRole) ? VERIFIED_BADGE_SVG : ''}
+                  ${authorBlocked ? `<span class="pill-badge pill-cat-Defaulter">Blocked</span>` : ''}
+                  <span class="post-subline">${escapeHtml(formatCompactTimeAgo(c.created_at))}</span>
+                </div>
+                <p class="comment-text">${escapeHtml(c.body)}</p>
+              </div>
+            </div>
+            ${
+              showDelete || showBlock
+                ? `<div class="comment-mod-actions">
+                    ${
+                      showBlock
+                        ? `<button type="button" class="btn btn-secondary btn-xs" data-toggle-block="${escapeHtml(c.user_id)}" data-blocked="${authorBlocked ? '1' : '0'}">${authorBlocked ? 'Unblock' : 'Block'}</button>`
+                        : ''
+                    }
+                    ${
+                      showDelete
+                        ? `<button type="button" class="btn btn-danger btn-xs" data-delete-comment="${c.id}">Delete</button>`
+                        : ''
+                    }
+                  </div>`
+                : ''
+            }
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('[data-delete-comment]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const commentId = Number(btn.dataset.deleteComment);
+        if (!window.confirm('Delete this comment?')) return;
+        setLoading(true);
+        try {
+          const { error: delErr } = await supabase.from('post_comments').delete().eq('id', commentId);
+          if (delErr) throw delErr;
+          showToast('Comment deleted.', 'success');
+          await fetchAndRenderComments(postId);
+        } catch (err) {
+          showToast(err.message || 'Could not delete comment.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-toggle-block]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const targetUserId = btn.dataset.toggleBlock;
+        const nextBlocked = btn.dataset.blocked !== '1';
+        setLoading(true);
+        try {
+          const { error: blkErr } = await supabase
+            .from('profiles')
+            .update({ is_blocked: nextBlocked })
+            .eq('id', targetUserId);
+          if (blkErr) throw blkErr;
+          showToast(nextBlocked ? 'Student blocked from commenting.' : 'Student unblocked.', 'success');
+          await fetchAndRenderComments(postId);
+        } catch (err) {
+          showToast(err.message || 'Could not update block status.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  } catch (err) {
+    showToast(err.message || 'Failed to load comments.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function handleAddCommentSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !appState.profile || !activeCommentsPostId) return;
+
+  const input = document.getElementById('comment-input');
+  const body = (input?.value || '').trim();
+  if (!body) return;
+
+  await refreshMyBlockedFlag();
+  if (appState.profile.is_blocked) {
+    showToast('You are blocked from commenting by a class representative.', 'error');
+    await fetchAndRenderComments(activeCommentsPostId);
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const { error } = await supabase.from('post_comments').insert({
+      post_id: activeCommentsPostId,
+      user_id: appState.profile.id,
+      body
+    });
+    if (error) throw error;
+    if (input) input.value = '';
+    await fetchAndRenderComments(activeCommentsPostId);
+  } catch (err) {
+    showToast(err.message || 'Could not post comment.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
+export async function loadSavedPostsInto(containerEl) {
+  if (!containerEl || !supabase || !appState.profile?.is_approved) return;
+
+  try {
+    const { data, error } = await supabase
+      .from('saved_posts')
+      .select('post_id, created_at, posts(*, profiles(full_name, role, avatar_url), batches(batch_code))')
+      .eq('user_id', appState.profile.id)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    const savedPosts = (data || [])
+      .map((row) => row.posts)
+      .filter((p) => p && !p.is_archived);
+
+    if (!savedPosts.length) {
+      containerEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">No saved posts yet</div>
+          <p>Tap the bookmark icon on any notice to save it here for quick reference.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const savedIds = savedPosts.map((p) => p.id);
+    await Promise.all([loadPollsForPosts(savedIds), loadPostInteractions(savedIds)]);
+
+    containerEl.innerHTML = savedPosts.map(renderPostCardHtml).join('');
+    bindPostCardActions(containerEl, savedPosts);
+  } catch (err) {
+    showToast(err.message || 'Could not load saved posts.', 'error');
+  }
+}
+
 /* ==================== NOTICE POST CARD RENDERER ==================== */
 
 function renderPostCardHtml(post) {
   const authorName = post.profiles?.full_name || 'Class Authority';
   const authorRole = post.profiles?.role || 'CR';
+  const isVerified = isAuthorityRole(authorRole);
   const authorAvatar = sanitizeAvatarUrl(post.profiles?.avatar_url);
   const batchCode = post.batches?.batch_code || 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
@@ -1024,6 +1521,14 @@ function renderPostCardHtml(post) {
   const ctaUrl = sanitizeExternalUrl(post.cta_url);
   const ctaLabel = post.cta_label || 'Open Link';
   const editable = canManageItem(post.author_id);
+
+  const likes = cachedLikesByPost.get(post.id) || [];
+  const isLiked = likes.some((l) => l.user_id === appState.profile?.id);
+  const commentsCount = cachedCommentsCountByPost.get(post.id) || 0;
+  const acks = cachedAcksByPost.get(post.id) || [];
+  const isAcked = acks.some((a) => a.user_id === appState.profile?.id);
+  const isSaved = mySavedPostIds.has(post.id);
+  const canViewAcks = isAuthorityRole(appState.profile?.role);
 
   const ctaBarHtml = (attached) =>
     ctaUrl
@@ -1045,20 +1550,20 @@ function renderPostCardHtml(post) {
           <div class="post-author-meta">
             <div class="post-author-line">
               <span class="author-name">${escapeHtml(authorName)}</span>
-              <span class="pill-badge pill-role-${escapeHtml(authorRole)}">${escapeHtml(authorRole)}</span>
+              ${isVerified ? VERIFIED_BADGE_SVG : ''}
             </div>
-            <div class="post-subline">${escapeHtml(formatTimeAgo(post.created_at))}</div>
+            <div class="post-subline">${escapeHtml(authorRole)} • ${escapeHtml(post.subject_tag)}</div>
           </div>
         </div>
         <div class="post-badges-right">
+          ${
+            post.deadline_at && new Date(post.deadline_at).getTime() >= Date.now()
+              ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>`
+              : ''
+          }
           <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
         </div>
       </div>
-
-      <h3 class="post-title">${escapeHtml(post.title)}</h3>
-      <p class="post-body">${escapeHtml(post.body)}</p>
-
-      ${renderPollHtml(post)}
 
       ${
         posterUrl
@@ -1069,38 +1574,124 @@ function renderPostCardHtml(post) {
           : ctaBarHtml(false)
       }
 
-      <div class="post-footer">
-        <div class="post-tags">
-          <span class="pill-badge pill-subject">#${escapeHtml(post.subject_tag)}</span>
-          ${
-            post.deadline_at && new Date(post.deadline_at).getTime() >= Date.now()
-              ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>`
-              : ''
-          }
+      <div class="ig-action-bar">
+        <div class="ig-actions-left">
+          <div class="ig-action-group">
+            <button type="button" class="ig-action-btn ${isLiked ? 'liked' : ''}" data-like-post="${post.id}" aria-label="Like">
+              ${
+                isLiked
+                  ? `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>`
+                  : `<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>`
+              }
+            </button>
+            <span class="ig-count-btn">${likes.length}</span>
+          </div>
+
+          <div class="ig-action-group">
+            <button type="button" class="ig-action-btn" data-comment-post="${post.id}" aria-label="Comments">
+              <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M21 11.5a8.38 8.38 0 01-.9 3.8 8.5 8.5 0 01-7.6 4.7 8.38 8.38 0 01-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 01-.9-3.8 8.5 8.5 0 014.7-7.6 8.38 8.38 0 013.8-.9h.5a8.48 8.48 0 018 8v.5z"/></svg>
+            </button>
+            <button type="button" class="ig-count-btn" data-comment-post="${post.id}">${commentsCount}</button>
+          </div>
+
+          <div class="ig-action-group">
+            <button type="button" class="ig-action-btn ${isAcked ? 'acked' : ''}" data-ack-post="${post.id}" title="Seen / Got It" aria-label="Seen or Got It">
+              ${
+                isAcked
+                  ? `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1010 10A10 10 0 0012 2zm4.71 7.71l-5.5 5.5a1 1 0 01-1.42 0l-2.5-2.5a1 1 0 111.42-1.42l1.79 1.8 4.79-4.8a1 1 0 111.42 1.42z"/></svg>`
+                  : `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M8.5 12.2l2.3 2.3 4.8-4.8"/></svg>`
+              }
+            </button>
+            ${
+              canViewAcks
+                ? `<button type="button" class="ig-count-btn btn-link-subtle" data-view-acks="${post.id}" title="View who saw this">${acks.length}</button>`
+                : `<span class="ig-count-btn">${acks.length}</span>`
+            }
+          </div>
+
+          <button type="button" class="ig-action-btn" data-share-post="${post.id}" title="Share to WhatsApp" aria-label="Share to WhatsApp">
+            <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+          </button>
         </div>
+
+        <button type="button" class="ig-action-btn ${isSaved ? 'saved' : ''}" data-save-post="${post.id}" aria-label="Save post">
+          ${
+            isSaved
+              ? `<svg viewBox="0 0 24 24"><path fill="currentColor" d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>`
+              : `<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>`
+          }
+        </button>
+      </div>
+
+      <div class="post-content-pad">
+        <p class="post-caption"><span class="author-name">${escapeHtml(authorName)}</span> <span class="post-caption-title">${escapeHtml(post.title)}</span>${post.body ? ` — ${escapeHtml(post.body)}` : ''}</p>
+
+        ${renderPollHtml(post)}
+
         ${
           driveUrl
-            ? `<a class="drive-btn" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 2v6h6M16 13H8M16 17H8"/></svg>
-                <span>Open in Drive</span>
-              </a>`
+            ? `<div style="margin-top: 6px; margin-bottom: 4px;">
+                <a class="drive-btn" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">
+                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M14 2v6h6M16 13H8M16 17H8"/></svg>
+                  <span>Open in Drive</span>
+                </a>
+              </div>`
+            : ''
+        }
+
+        <div class="post-timestamp">${escapeHtml(formatLongTimeAgo(post.created_at))}</div>
+
+        ${
+          editable
+            ? `<div class="post-actions-row">
+                <button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}">Edit</button>
+                <button type="button" class="btn btn-danger btn-xs" data-delete-post="${post.id}">Delete</button>
+              </div>`
             : ''
         }
       </div>
-
-      ${
-        editable
-          ? `<div class="post-actions-row">
-              <button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}">Edit</button>
-              <button type="button" class="btn btn-danger btn-xs" data-delete-post="${post.id}">Delete</button>
-            </div>`
-          : ''
-      }
     </article>
   `;
 }
 
 function bindPostCardActions(containerEl, postsSource) {
+  containerEl.querySelectorAll('[data-like-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      togglePostLike(Number(btn.dataset.likePost));
+    });
+  });
+
+  containerEl.querySelectorAll('[data-comment-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openCommentsModal(Number(btn.dataset.commentPost), postsSource);
+    });
+  });
+
+  containerEl.querySelectorAll('[data-ack-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      togglePostAcknowledgement(Number(btn.dataset.ackPost));
+    });
+  });
+
+  containerEl.querySelectorAll('[data-view-acks]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openAcknowledgementsModal(Number(btn.dataset.viewAcks));
+    });
+  });
+
+  containerEl.querySelectorAll('[data-share-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = postsSource.find((p) => p.id === Number(btn.dataset.sharePost));
+      if (target) sharePostToWhatsApp(target);
+    });
+  });
+
+  containerEl.querySelectorAll('[data-save-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      toggleSavedPost(Number(btn.dataset.savePost));
+    });
+  });
+
   containerEl.querySelectorAll('[data-poll-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
       handleCastPollVote(Number(btn.dataset.pollPost), Number(btn.dataset.pollOption));
@@ -1164,12 +1755,14 @@ export async function loadHomeFeed() {
         .from('posts')
         .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
         .eq('is_story', true)
+        .eq('is_archived', false)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: false }),
       supabase
         .from('posts')
         .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
         .eq('is_story', false)
+        .eq('is_archived', false)
         .order('created_at', { ascending: false })
         .limit(60),
       supabase
@@ -1180,6 +1773,7 @@ export async function loadHomeFeed() {
       supabase
         .from('cr_tasks')
         .select('*, batches(batch_code)')
+        .eq('is_archived', false)
         .order('deadline_at', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: false }),
       supabase
@@ -1201,7 +1795,8 @@ export async function loadHomeFeed() {
     myCompletedTaskIds = new Set((myCompRes.data || []).map((c) => c.task_id));
     hasLoadedInstantsData = true;
 
-    await loadPollsForPosts(cachedPosts.map((p) => p.id));
+    const postIds = cachedPosts.map((p) => p.id);
+    await Promise.all([loadPollsForPosts(postIds), loadPostInteractions(postIds)]);
 
     renderStoriesBar();
     renderHomeTrackersSection();
@@ -1539,6 +2134,7 @@ export function initFeedModule() {
   });
 
   document.getElementById('search-query-input')?.addEventListener('input', renderSearchResults);
+  document.getElementById('form-add-comment')?.addEventListener('submit', handleAddCommentSubmit);
 
   document.querySelectorAll('#search-batch-chips [data-batch-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {

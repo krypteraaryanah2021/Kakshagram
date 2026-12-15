@@ -21,6 +21,26 @@ let adminBatchFilter = 'ALL';
 let cachedProfiles = [];
 let cachedCrTasks = [];
 let cachedTaskCompletions = [];
+let activeSemesterLabel = 'SY-Sem4';
+let hasFetchedSemester = false;
+
+async function ensureActiveSemesterLabel() {
+  if (hasFetchedSemester || !supabase) return activeSemesterLabel;
+  try {
+    const { data, error } = await supabase
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'active_semester')
+      .maybeSingle();
+    if (!error && data?.value) {
+      activeSemesterLabel = data.value;
+    }
+    hasFetchedSemester = true;
+  } catch {
+    // Keep default fallback
+  }
+  return activeSemesterLabel;
+}
 
 let activeDashboardTask = null;
 let dashboardTabMode = 'pending'; // 'pending' | 'completed'
@@ -256,6 +276,7 @@ async function handleCreateSubmit(event) {
 
       showToast('Updated successfully!', 'success');
     } else {
+      await ensureActiveSemesterLabel();
       const { data: insertedPost, error } = await supabase
         .from('posts')
         .insert({
@@ -270,7 +291,9 @@ async function handleCreateSubmit(event) {
           deadline_at: deadlineAt,
           batch_id: batchId,
           is_story: isStory,
-          expires_at: expiresAt
+          expires_at: expiresAt,
+          is_archived: false,
+          semester_label: activeSemesterLabel
         })
         .select('id')
         .single();
@@ -479,7 +502,7 @@ async function fetchAdminProfiles() {
   if (!supabase) return;
   setLoading(true);
   try {
-    const [profilesRes, tasksRes, completionsRes] = await Promise.all([
+    const [profilesRes, tasksRes, completionsRes, semRes] = await Promise.all([
       supabase
         .from('profiles')
         .select('*, batches(batch_code)')
@@ -487,15 +510,27 @@ async function fetchAdminProfiles() {
       supabase
         .from('cr_tasks')
         .select('*, batches(batch_code)')
+        .eq('is_archived', false)
         .order('created_at', { ascending: false }),
       supabase
         .from('task_completions')
-        .select('*')
+        .select('*'),
+      supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', 'active_semester')
+        .maybeSingle()
     ]);
 
     if (profilesRes.error) throw profilesRes.error;
     if (tasksRes.error) throw tasksRes.error;
     if (completionsRes.error) throw completionsRes.error;
+
+    if (!semRes.error && semRes.data?.value) {
+      activeSemesterLabel = semRes.data.value;
+    }
+    const semEl = document.getElementById('active-semester-label');
+    if (semEl) semEl.textContent = activeSemesterLabel;
 
     cachedProfiles = profilesRes.data || [];
     cachedCrTasks = tasksRes.data || [];
@@ -635,13 +670,16 @@ async function handleCreateTrackerSubmit(event) {
 
   setLoading(true);
   try {
+    await ensureActiveSemesterLabel();
     const { error } = await supabase.from('cr_tasks').insert({
       created_by: appState.profile.id,
       title,
       category,
       form_url: formUrl,
       batch_id: batchId,
-      deadline_at: deadlineAt
+      deadline_at: deadlineAt,
+      is_archived: false,
+      semester_label: activeSemesterLabel
     });
     if (error) throw error;
 
@@ -919,10 +957,68 @@ async function updateUserRole(userId, newRole) {
   }
 }
 
+function suggestNextSemesterLabel(current) {
+  const match = String(current || 'SY-Sem4').match(/^(.*?)(\d+)$/);
+  if (match) {
+    return `${match[1]}${Number(match[2]) + 1}`;
+  }
+  return 'New-Sem';
+}
+
+async function handleArchiveCurrentSemester() {
+  if (!supabase || appState.profile?.role !== 'CR') return;
+
+  const confirmed = window.confirm(
+    `Archive all current posts and trackers under "${activeSemesterLabel}"?\n\nThey will be hidden from students (with is_archived = true) but preserved in Supabase.`
+  );
+  if (!confirmed) return;
+
+  const suggested = suggestNextSemesterLabel(activeSemesterLabel);
+  const nextRaw = window.prompt('Enter the new active semester label:', suggested);
+  if (nextRaw === null) return;
+  const nextLabel = nextRaw.trim();
+  if (!nextLabel) {
+    showToast('Semester label cannot be empty.', 'error');
+    return;
+  }
+
+  setLoading(true);
+  try {
+    const [postsUpd, tasksUpd, semUpd] = await Promise.all([
+      supabase.from('posts').update({ is_archived: true }).eq('is_archived', false),
+      supabase.from('cr_tasks').update({ is_archived: true }).eq('is_archived', false),
+      supabase
+        .from('app_settings')
+        .upsert(
+          { key: 'active_semester', value: nextLabel, updated_at: new Date().toISOString() },
+          { onConflict: 'key' }
+        )
+    ]);
+
+    if (postsUpd.error) throw postsUpd.error;
+    if (tasksUpd.error) throw tasksUpd.error;
+    if (semUpd.error) throw semUpd.error;
+
+    activeSemesterLabel = nextLabel;
+    const semEl = document.getElementById('active-semester-label');
+    if (semEl) semEl.textContent = nextLabel;
+
+    showToast(`Archived previous semester. Active semester is now ${nextLabel}.`, 'success');
+    await Promise.all([fetchAdminProfiles(), loadHomeFeed(), loadSearchCatalog()]);
+  } catch (err) {
+    showToast(err.message || 'Could not archive semester.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
 export async function openAdminModal() {
   if (!isAuthorityRole(appState.profile?.role)) return;
 
-  adminTabMode = appState.profile.role === 'CR' ? 'pending' : 'directory';
+  const isCR = appState.profile.role === 'CR';
+  document.getElementById('semester-management-card')?.classList.toggle('hidden', !isCR);
+
+  adminTabMode = isCR ? 'pending' : 'directory';
   document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
   document.querySelectorAll('#admin-view-tabs [data-admin-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.adminTab === adminTabMode);
@@ -1035,6 +1131,7 @@ export function initAdminModule() {
 
   document.getElementById('btn-copy-pending-wa')?.addEventListener('click', handleCopyPendingWhatsApp);
   document.getElementById('btn-export-tracker-csv')?.addEventListener('click', handleExportTrackerCsv);
+  document.getElementById('btn-archive-semester')?.addEventListener('click', handleArchiveCurrentSemester);
 
   document.querySelectorAll('#tracker-dash-tabs [data-dash-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

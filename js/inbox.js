@@ -11,12 +11,13 @@ import {
 } from './config.js';
 import { handleLogout, renderBottomNavAvatar } from './auth.js';
 import { openTimetableModal } from './admin.js';
-import { renderInboxInstantsBar } from './feed.js';
+import { renderInboxInstantsBar, loadSavedPostsInto } from './feed.js';
 
 let authorityTaskFilter = 'all';
 let inboxMode = 'authority'; // 'authority' | 'student'
 let selectedTtBatch = 'B1';
 let selectedTtDay = getDefaultWeekday();
+let profileSubTab = 'timetable'; // 'timetable' | 'saved'
 
 function getDefaultWeekday() {
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -485,7 +486,20 @@ export async function loadProfileTab() {
     addTtBtn.classList.toggle('hidden', appState.profile.role !== 'CR');
   }
 
-  await loadTimetable();
+  updateProfileSubTabUI();
+  if (profileSubTab === 'saved') {
+    await loadSavedPostsInto(document.getElementById('saved-posts-list'));
+  } else {
+    await loadTimetable();
+  }
+}
+
+function updateProfileSubTabUI() {
+  document.querySelectorAll('#profile-sub-tabs [data-profile-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.profileTab === profileSubTab);
+  });
+  document.getElementById('profile-timetable-panel')?.classList.toggle('hidden', profileSubTab !== 'timetable');
+  document.getElementById('profile-saved-panel')?.classList.toggle('hidden', profileSubTab !== 'saved');
 }
 
 /* ==================== MODULE INIT ==================== */
@@ -527,5 +541,17 @@ export function initInboxAndProfileModule() {
 
   document.getElementById('btn-add-timetable')?.addEventListener('click', () => {
     openTimetableModal(null, selectedTtBatch, selectedTtDay);
+  });
+
+  document.querySelectorAll('#profile-sub-tabs [data-profile-tab]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      profileSubTab = btn.dataset.profileTab;
+      updateProfileSubTabUI();
+      if (profileSubTab === 'saved') {
+        await loadSavedPostsInto(document.getElementById('saved-posts-list'));
+      } else {
+        await loadTimetable();
+      }
+    });
   });
 }

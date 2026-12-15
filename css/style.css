@@ -667,7 +667,7 @@ code {
 
 .post-card {
   border-bottom: 1px solid var(--border-subtle);
-  padding: 14px 16px;
+  padding: 0 0 14px;
 }
 
 .post-header {
@@ -675,7 +675,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
+  padding: 12px 14px 10px;
 }
 
 .post-author-wrap {
@@ -796,16 +796,15 @@ code {
 
 .post-poster-wrap {
   position: relative;
-  border-radius: var(--radius-md);
   overflow: hidden;
-  border: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
   background: #0a0a0d;
-  margin-bottom: 12px;
 }
 
 .post-poster-img {
   width: 100%;
-  max-height: 440px;
+  max-height: 480px;
   object-fit: cover;
   display: block;
 }
@@ -834,7 +833,7 @@ code {
 
 .post-cta-bar-standalone {
   border-radius: var(--radius-sm);
-  margin-bottom: 12px;
+  margin: 0 14px 8px;
 }
 
 .post-cta-bar:hover {
@@ -911,6 +910,190 @@ code {
   white-space: pre-wrap;
   word-break: break-word;
   margin-bottom: 12px;
+}
+
+.verified-badge-svg {
+  width: 15px;
+  height: 15px;
+  color: #0095f6;
+  flex-shrink: 0;
+}
+
+.ig-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px 6px;
+}
+
+.ig-actions-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ig-action-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.ig-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  padding: 2px;
+  transition: transform 0.1s ease, color 0.15s ease;
+}
+
+.ig-action-btn:active {
+  transform: scale(0.88);
+}
+
+.ig-action-btn svg {
+  width: 23px;
+  height: 23px;
+}
+
+.ig-action-btn.liked {
+  color: #ff3040;
+}
+
+.ig-action-btn.acked {
+  color: var(--accent-green);
+}
+
+.ig-action-btn.saved {
+  color: #ffffff;
+}
+
+.ig-count-btn {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.post-content-pad {
+  padding: 2px 14px 0;
+}
+
+.post-caption {
+  font-size: 13.5px;
+  color: #f5f5f7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 6px;
+  line-height: 1.45;
+}
+
+.post-caption-title {
+  font-weight: 700;
+}
+
+.post-timestamp {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  margin-top: 6px;
+}
+
+.comments-sheet {
+  display: flex;
+  flex-direction: column;
+}
+
+.comments-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 180px;
+  padding-right: 2px;
+}
+
+.comment-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.comment-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.comment-body-wrap {
+  min-width: 0;
+  flex: 1;
+}
+
+.comment-text {
+  font-size: 13px;
+  color: #e4e4e7;
+  word-break: break-word;
+}
+
+.comment-mod-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.comment-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.comment-composer input {
+  flex: 1;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  padding: 9px 14px;
+  font-size: 13px;
+  outline: none;
+}
+
+.comment-composer input:focus {
+  border-color: var(--accent-blue);
+}
+
+.semester-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.semester-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.semester-active-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .post-footer {
