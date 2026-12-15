@@ -295,6 +295,30 @@ function bindInstantRingClicks(containerEl) {
   });
 }
 
+/* ==================== PROFILE LOOKUP HELPER (Avoids PostgREST Embed Ambiguity) ==================== */
+
+async function fetchProfilesMapByIds(userIds) {
+  const uniqueIds = Array.from(new Set((userIds || []).filter(Boolean)));
+  if (!uniqueIds.length || !supabase) return new Map();
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, full_name, role, avatar_url, is_blocked')
+    .in('id', uniqueIds);
+
+  if (error) throw error;
+  return new Map((data || []).map((p) => [p.id, p]));
+}
+
+async function attachProfiles(rows, fkField = 'author_id') {
+  if (!rows || !rows.length) return rows || [];
+  const profilesMap = await fetchProfilesMapByIds(rows.map((r) => r[fkField]));
+  rows.forEach((row) => {
+    row.profiles = profilesMap.get(row[fkField]) || null;
+  });
+  return rows;
+}
+
 export async function renderInboxInstantsBar(forceRefresh = false) {
   const bar = document.getElementById('inbox-instants-bar');
   if (!bar || !supabase || !appState.profile?.is_approved) return;
@@ -304,7 +328,7 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
       const [postsRes, ttRes] = await Promise.all([
         supabase
           .from('posts')
-          .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
+          .select('*, batches(batch_code)')
           .eq('is_story', false)
           .eq('is_archived', false)
           .order('created_at', { ascending: false })
@@ -316,7 +340,9 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
           .order('time_slot', { ascending: true })
       ]);
 
-      if (!postsRes.error && postsRes.data) cachedPosts = postsRes.data;
+      if (!postsRes.error && postsRes.data) {
+        cachedPosts = await attachProfiles(postsRes.data, 'author_id');
+      }
       if (!ttRes.error && ttRes.data) cachedBatchTimetable = ttRes.data;
       hasLoadedInstantsData = true;
     } catch {
@@ -1321,12 +1347,12 @@ async function fetchAndRenderComments(postId) {
   try {
     const { data, error } = await supabase
       .from('post_comments')
-      .select('*, profiles(id, full_name, role, avatar_url, is_blocked)')
+      .select('*')
       .eq('post_id', postId)
       .order('created_at', { ascending: true });
 
     if (error) throw error;
-    const comments = data || [];
+    const comments = await attachProfiles(data || [], 'user_id');
     cachedCommentsCountByPost.set(postId, comments.length);
     rerenderVisiblePostContainers();
 
@@ -1476,17 +1502,35 @@ export async function loadSavedPostsInto(containerEl) {
   if (!containerEl || !supabase || !appState.profile?.is_approved) return;
 
   try {
-    const { data, error } = await supabase
+    const { data: savedRows, error: savedErr } = await supabase
       .from('saved_posts')
-      .select('post_id, created_at, posts(*, profiles(full_name, role, avatar_url), batches(batch_code))')
+      .select('post_id, created_at')
       .eq('user_id', appState.profile.id)
       .order('created_at', { ascending: false });
 
-    if (error) throw error;
+    if (savedErr) throw savedErr;
 
-    const savedPosts = (data || [])
-      .map((row) => row.posts)
-      .filter((p) => p && !p.is_archived);
+    const orderedPostIds = (savedRows || []).map((r) => r.post_id);
+    if (!orderedPostIds.length) {
+      containerEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">No saved posts yet</div>
+          <p>Tap the bookmark icon on any notice to save it here for quick reference.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const { data: postsData, error: postsErr } = await supabase
+      .from('posts')
+      .select('*, batches(batch_code)')
+      .in('id', orderedPostIds)
+      .eq('is_archived', false);
+
+    if (postsErr) throw postsErr;
+
+    const postsById = new Map((postsData || []).map((p) => [p.id, p]));
+    const savedPosts = orderedPostIds.map((id) => postsById.get(id)).filter(Boolean);
 
     if (!savedPosts.length) {
       containerEl.innerHTML = `
@@ -1498,6 +1542,7 @@ export async function loadSavedPostsInto(containerEl) {
       return;
     }
 
+    await attachProfiles(savedPosts, 'author_id');
     const savedIds = savedPosts.map((p) => p.id);
     await Promise.all([loadPollsForPosts(savedIds), loadPostInteractions(savedIds)]);
 
@@ -1753,14 +1798,14 @@ export async function loadHomeFeed() {
     const [storiesRes, postsRes, timetableRes, tasksRes, myCompRes] = await Promise.all([
       supabase
         .from('posts')
-        .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
+        .select('*, batches(batch_code)')
         .eq('is_story', true)
         .eq('is_archived', false)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: false }),
       supabase
         .from('posts')
-        .select('*, profiles(full_name, role, avatar_url), batches(batch_code)')
+        .select('*, batches(batch_code)')
         .eq('is_story', false)
         .eq('is_archived', false)
         .order('created_at', { ascending: false })
@@ -1790,6 +1835,7 @@ export async function loadHomeFeed() {
 
     cachedStories = storiesRes.data || [];
     cachedPosts = postsRes.data || [];
+    await attachProfiles([...cachedStories, ...cachedPosts], 'author_id');
     cachedBatchTimetable = timetableRes.data || [];
     cachedHomeTrackers = tasksRes.data || [];
     myCompletedTaskIds = new Set((myCompRes.data || []).map((c) => c.task_id));
