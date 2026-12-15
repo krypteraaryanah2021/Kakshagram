@@ -305,7 +305,15 @@ async function fetchProfilesLookupMap() {
     .select('*');
 
   if (error) throw error;
-  return new Map((data || []).map((p) => [p.id, p]));
+  return new Map(
+    (data || []).map((p) => [
+      p.id,
+      {
+        ...p,
+        batch: p.batch || appState.batchesById[p.batch_id] || ''
+      }
+    ])
+  );
 }
 
 async function attachProfiles(rows, fkField = null) {
