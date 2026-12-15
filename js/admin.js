@@ -197,7 +197,7 @@ async function handleCreateSubmit(event) {
 
     // Notice Post or 24h Story
     const batchCode = document.getElementById('create-batch').value;
-    const batchId = appState.batchesByCode[batchCode];
+    const batchId = batchCode === 'ALL' ? null : (appState.batchesByCode[batchCode] ?? null);
     const body = document.getElementById('create-body').value.trim();
     const rawDrive = document.getElementById('create-drive-url').value.trim();
     const driveUrl = rawDrive ? sanitizeExternalUrl(rawDrive) : null;
@@ -262,10 +262,14 @@ async function handleCreateSubmit(event) {
           cta_label: ctaLabel,
           cta_url: ctaUrl,
           deadline_at: deadlineAt,
-          batch_id: batchId
+          batch_id: batchId,
+          poll_options: pollEnabled ? pollOptionTexts : null
         })
         .eq('id', postId);
-      if (error) throw error;
+      if (error) {
+        console.error('Posts update error:', error.message, error.details);
+        throw error;
+      }
 
       if (contentType === 'post') {
         await syncPostPollOptions(postId, pollEnabled ? pollOptionTexts : []);
@@ -286,7 +290,9 @@ async function handleCreateSubmit(event) {
         batch_id: batchId,
         is_story: isStory,
         expires_at: expiresAt,
-        is_archived: false
+        semester: getActiveSemesterLabel(),
+        is_archived: false,
+        poll_options: pollEnabled ? pollOptionTexts : null
       };
 
       const { data: insertedPost, error } = await insertPostWithFallback(postPayload);
@@ -299,7 +305,7 @@ async function handleCreateSubmit(event) {
         const optionRows = pollOptionTexts.map((text, idx) => ({
           post_id: insertedPost.id,
           option_text: text,
-          sort_order: idx
+          position: idx
         }));
         const { error: pollErr } = await supabase.from('poll_options').insert(optionRows);
         if (pollErr) {
@@ -349,7 +355,7 @@ async function syncPostPollOptions(postId, optionTexts) {
     .from('poll_options')
     .select('*')
     .eq('post_id', postId)
-    .order('sort_order', { ascending: true })
+    .order('position', { ascending: true })
     .order('id', { ascending: true });
 
   if (fetchErr) throw fetchErr;
@@ -365,10 +371,10 @@ async function syncPostPollOptions(postId, optionTexts) {
 
   for (let i = 0; i < optionTexts.length; i += 1) {
     if (oldRows[i]) {
-      if (oldRows[i].option_text !== optionTexts[i] || oldRows[i].sort_order !== i) {
+      if (oldRows[i].option_text !== optionTexts[i] || oldRows[i].position !== i) {
         const { error: updErr } = await supabase
           .from('poll_options')
-          .update({ option_text: optionTexts[i], sort_order: i })
+          .update({ option_text: optionTexts[i], position: i })
           .eq('id', oldRows[i].id);
         if (updErr) throw updErr;
       }
@@ -376,7 +382,7 @@ async function syncPostPollOptions(postId, optionTexts) {
       const { error: insErr } = await supabase.from('poll_options').insert({
         post_id: postId,
         option_text: optionTexts[i],
-        sort_order: i
+        position: i
       });
       if (insErr) throw insErr;
     }
@@ -639,8 +645,8 @@ function renderAdminTrackersList(listEl) {
   listEl.querySelectorAll('[data-open-tracker]').forEach((card) => {
     card.addEventListener('click', (event) => {
       if (event.target.closest('[data-delete-tracker]')) return;
-      const taskId = Number(card.dataset.openTracker);
-      const task = cachedCrTasks.find((t) => t.id === taskId);
+      const taskId = String(card.dataset.openTracker || '');
+      const task = cachedCrTasks.find((t) => String(t.id) === taskId);
       if (task) openTrackerDashboard(task);
     });
   });
@@ -648,7 +654,7 @@ function renderAdminTrackersList(listEl) {
   listEl.querySelectorAll('[data-delete-tracker]').forEach((btn) => {
     btn.addEventListener('click', async (event) => {
       event.stopPropagation();
-      const taskId = Number(btn.dataset.deleteTracker);
+      const taskId = String(btn.dataset.deleteTracker || '');
       if (!window.confirm('Delete this Tracker and all completion logs?')) return;
       setLoading(true);
       try {
@@ -693,6 +699,7 @@ async function handleCreateTrackerSubmit(event) {
       form_url: formUrl,
       target_batch: batchCode || 'ALL',
       deadline_at: deadlineAt,
+      semester: getActiveSemesterLabel(),
       is_archived: false
     });
     if (error) {
@@ -1083,7 +1090,6 @@ async function handleTimetableSubmit(event) {
   const batchId = appState.batchesByCode[batchCode];
   const dayOfWeek = document.getElementById('tt-day').value;
   const timeSlot = document.getElementById('tt-time').value.trim();
-  const rawEndTime = document.getElementById('tt-end-time').value.trim();
   const subject = document.getElementById('tt-subject').value.trim();
   const roomNo = document.getElementById('tt-room').value.trim();
 
@@ -1093,7 +1099,6 @@ async function handleTimetableSubmit(event) {
       batch_id: batchId,
       day_of_week: dayOfWeek,
       time_slot: timeSlot,
-      end_time: rawEndTime || null,
       subject,
       room_no: roomNo
     };

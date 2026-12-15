@@ -17,6 +17,7 @@ export const appState = {
   profile: null,
   batchesByCode: {},
   batchesById: {},
+  profilesById: {},
   activeTab: 'home',
   loadedTabs: new Set()
 };
@@ -220,7 +221,7 @@ export async function loadBatchesCache() {
   if (!supabase) return;
   const { data, error } = await supabase
     .from('batches')
-    .select('id, batch_code')
+    .select('*')
     .order('id', { ascending: true });
 
   if (error) {
@@ -233,6 +234,28 @@ export async function loadBatchesCache() {
     appState.batchesByCode[b.batch_code] = b.id;
     appState.batchesById[b.id] = b.batch_code;
   });
+}
+
+export async function loadProfilesCache(forceRefresh = false) {
+  if (!supabase) return appState.profilesById;
+  if (!forceRefresh && Object.keys(appState.profilesById).length > 0) {
+    return appState.profilesById;
+  }
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*');
+
+  if (error) throw error;
+
+  appState.profilesById = {};
+  (data || []).forEach((p) => {
+    appState.profilesById[p.id] = {
+      ...p,
+      batch: appState.batchesById[p.batch_id] || ''
+    };
+  });
+  return appState.profilesById;
 }
 
 export function openModal(modalId) {

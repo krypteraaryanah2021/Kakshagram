@@ -8,6 +8,7 @@ import {
   formatTimeAgo,
   getInitials,
   isAuthorityRole,
+  loadProfilesCache,
   openModal,
   resolvePosterImageUrl,
   sanitizeAvatarUrl,
@@ -295,35 +296,18 @@ function bindInstantRingClicks(containerEl) {
   });
 }
 
-/* ==================== PROFILE LOOKUP HELPER (Avoids PostgREST Embed Ambiguity) ==================== */
+/* ==================== PROFILE LOOKUP HELPER (Zero-Join JavaScript Mapping) ==================== */
 
-async function fetchProfilesLookupMap() {
-  if (!supabase) return new Map();
-
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('*');
-
-  if (error) throw error;
-  return new Map(
-    (data || []).map((p) => [
-      p.id,
-      {
-        ...p,
-        batch: p.batch || appState.batchesById[p.batch_id] || ''
-      }
-    ])
-  );
-}
-
-async function attachProfiles(rows, fkField = null) {
+async function attachProfiles(rows, fkField = null, forceRefresh = false) {
   if (!rows || !rows.length) return rows || [];
-  const profilesMap = await fetchProfilesLookupMap();
+  const profilesMap = await loadProfilesCache(forceRefresh);
   rows.forEach((row) => {
     const authorId = (fkField && row[fkField]) || row.author_id || row.user_id || row.created_by;
-    row.profiles = authorId ? profilesMap.get(authorId) || null : null;
-    if (!row.batches && row.batch_id) {
-      row.batches = { batch_code: appState.batchesById[row.batch_id] || 'ALL' };
+    row.profiles = authorId ? profilesMap[authorId] || null : null;
+    if (!row.batches) {
+      row.batches = {
+        batch_code: row.batch_id ? (appState.batchesById[row.batch_id] || 'ALL') : 'ALL'
+      };
     }
   });
   return rows;
@@ -775,7 +759,7 @@ function renderHomeTrackersSection() {
 
   section.querySelectorAll('[data-toggle-tracker]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      await toggleTrackerCompletion(Number(btn.dataset.toggleTracker));
+      await toggleTrackerCompletion(String(btn.dataset.toggleTracker || ''));
     });
   });
 }
@@ -824,7 +808,7 @@ async function loadPollsForPosts(postIds) {
       .from('poll_options')
       .select('*')
       .in('post_id', postIds)
-      .order('sort_order', { ascending: true })
+      .order('position', { ascending: true })
       .order('id', { ascending: true }),
     supabase
       .from('poll_votes')
@@ -959,22 +943,18 @@ async function openPollVotersModal(postId) {
 
   setLoading(true);
   try {
-    const [votesRes, profilesRes] = await Promise.all([
+    const [votesRes, profilesMap] = await Promise.all([
       supabase.from('poll_votes').select('*').eq('post_id', postId),
-      supabase
-        .from('profiles')
-        .select('*')
-        .eq('is_approved', true)
+      loadProfilesCache(true)
     ]);
 
     if (votesRes.error) throw votesRes.error;
-    if (profilesRes.error) throw profilesRes.error;
 
     const votes = votesRes.data || [];
-    const postBatchCode = post.batches?.batch_code || appState.batchesById[post.batch_id] || 'ALL';
+    const postBatchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
 
-    const approvedStudents = (profilesRes.data || [])
-      .filter((p) => postBatchCode === 'ALL' || p.batch_id === post.batch_id)
+    const approvedStudents = Object.values(profilesMap)
+      .filter((p) => p.is_approved && (postBatchCode === 'ALL' || p.batch_id === post.batch_id))
       .sort((a, b) => {
         const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
           numeric: true,
@@ -982,11 +962,6 @@ async function openPollVotersModal(postId) {
         });
         return cmp !== 0 ? cmp : String(a.full_name || '').localeCompare(String(b.full_name || ''));
       });
-
-    const profileMap = new Map(approvedStudents.map((p) => [p.id, p]));
-    (profilesRes.data || []).forEach((p) => {
-      if (!profileMap.has(p.id)) profileMap.set(p.id, p);
-    });
 
     const votedUserIds = new Set(votes.map((v) => v.user_id));
     const notVoted = approvedStudents.filter((s) => !votedUserIds.has(s.id));
@@ -1008,8 +983,8 @@ async function openPollVotersModal(postId) {
               optVotes.length
                 ? optVotes
                     .map((v) => {
-                      const u = profileMap.get(v.user_id);
-                      const batch = u?.batches?.batch_code || appState.batchesById[u?.batch_id] || '—';
+                      const u = profilesMap[v.user_id];
+                      const batch = u?.batch || appState.batchesById[u?.batch_id] || '—';
                       return `
                         <div class="voters-row">
                           <span>Roll ${escapeHtml(u?.roll_no || '—')} · ${escapeHtml(u?.full_name || 'Unknown')}</span>
@@ -1035,7 +1010,7 @@ async function openPollVotersModal(postId) {
           notVoted.length
             ? notVoted
                 .map((s) => {
-                  const batch = s.batches?.batch_code || appState.batchesById[s.batch_id] || '—';
+                  const batch = s.batch || appState.batchesById[s.batch_id] || '—';
                   return `
                     <div class="voters-row">
                       <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
@@ -1074,10 +1049,10 @@ async function loadPostInteractions(postIds) {
   if (!postIds.length || !appState.profile) return;
 
   const [likesRes, commentsRes, acksRes, savedRes] = await Promise.all([
-    supabase.from('post_likes').select('id, post_id, user_id').in('post_id', postIds),
-    supabase.from('post_comments').select('id, post_id').in('post_id', postIds),
-    supabase.from('post_acknowledgements').select('id, post_id, user_id').in('post_id', postIds),
-    supabase.from('saved_posts').select('post_id').eq('user_id', appState.profile.id)
+    supabase.from('post_likes').select('*').in('post_id', postIds),
+    supabase.from('post_comments').select('*').in('post_id', postIds),
+    supabase.from('post_acknowledgements').select('*').in('post_id', postIds),
+    supabase.from('saved_posts').select('*').eq('user_id', appState.profile.id)
   ]);
 
   if (likesRes.error) throw likesRes.error;
@@ -1129,14 +1104,18 @@ async function togglePostLike(postId) {
 
   try {
     if (existing) {
-      const { error } = await supabase.from('post_likes').delete().eq('id', existing.id);
+      const { error } = await supabase
+        .from('post_likes')
+        .delete()
+        .eq('post_id', postId)
+        .eq('user_id', appState.profile.id);
       if (error) throw error;
-      cachedLikesByPost.set(postId, likes.filter((l) => l.id !== existing.id));
+      cachedLikesByPost.set(postId, likes.filter((l) => l.user_id !== appState.profile.id));
     } else {
       const { data, error } = await supabase
         .from('post_likes')
         .insert({ post_id: postId, user_id: appState.profile.id })
-        .select('id, post_id, user_id')
+        .select('*')
         .single();
       if (error) throw error;
       cachedLikesByPost.set(postId, [...likes, data]);
@@ -1154,15 +1133,19 @@ async function togglePostAcknowledgement(postId) {
 
   try {
     if (existing) {
-      const { error } = await supabase.from('post_acknowledgements').delete().eq('id', existing.id);
+      const { error } = await supabase
+        .from('post_acknowledgements')
+        .delete()
+        .eq('post_id', postId)
+        .eq('user_id', appState.profile.id);
       if (error) throw error;
-      cachedAcksByPost.set(postId, acks.filter((a) => a.id !== existing.id));
+      cachedAcksByPost.set(postId, acks.filter((a) => a.user_id !== appState.profile.id));
       showToast('Acknowledgement removed.', 'info');
     } else {
       const { data, error } = await supabase
         .from('post_acknowledgements')
         .insert({ post_id: postId, user_id: appState.profile.id })
-        .select('id, post_id, user_id')
+        .select('*')
         .single();
       if (error) throw error;
       cachedAcksByPost.set(postId, [...acks, data]);
@@ -1250,22 +1233,18 @@ async function openAcknowledgementsModal(postId) {
 
   setLoading(true);
   try {
-    const [acksRes, profilesRes] = await Promise.all([
+    const [acksRes, profilesMap] = await Promise.all([
       supabase.from('post_acknowledgements').select('*').eq('post_id', postId),
-      supabase
-        .from('profiles')
-        .select('*')
-        .eq('is_approved', true)
+      loadProfilesCache(true)
     ]);
 
     if (acksRes.error) throw acksRes.error;
-    if (profilesRes.error) throw profilesRes.error;
 
     const acks = acksRes.data || [];
-    const postBatchCode = post.batches?.batch_code || appState.batchesById[post.batch_id] || 'ALL';
+    const postBatchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
 
-    const targetStudents = (profilesRes.data || [])
-      .filter((p) => postBatchCode === 'ALL' || p.batch_id === post.batch_id)
+    const targetStudents = Object.values(profilesMap)
+      .filter((p) => p.is_approved && (postBatchCode === 'ALL' || p.batch_id === post.batch_id))
       .sort((a, b) => {
         const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
           numeric: true,
@@ -1292,7 +1271,7 @@ async function openAcknowledgementsModal(postId) {
           rows.length
             ? rows
                 .map((s) => {
-                  const batch = s.batches?.batch_code || appState.batchesById[s.batch_id] || '—';
+                  const batch = s.batch || appState.batchesById[s.batch_id] || '—';
                   return `
                     <div class="voters-row">
                       <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
@@ -1363,7 +1342,7 @@ async function fetchAndRenderComments(postId) {
       .order('created_at', { ascending: true });
 
     if (error) throw error;
-    const comments = await attachProfiles(data || [], 'user_id');
+    const comments = await attachProfiles(data || [], 'user_id', true);
     cachedCommentsCountByPost.set(postId, comments.length);
     rerenderVisiblePostContainers();
 
@@ -1408,7 +1387,7 @@ async function fetchAndRenderComments(postId) {
                   ${authorBlocked ? `<span class="pill-badge pill-cat-Defaulter">Blocked</span>` : ''}
                   <span class="post-subline">${escapeHtml(formatCompactTimeAgo(c.created_at))}</span>
                 </div>
-                <p class="comment-text">${escapeHtml(c.body)}</p>
+                <p class="comment-text">${escapeHtml(c.content || '')}</p>
               </div>
             </div>
             ${
@@ -1434,7 +1413,7 @@ async function fetchAndRenderComments(postId) {
 
     listEl.querySelectorAll('[data-delete-comment]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const commentId = Number(btn.dataset.deleteComment);
+        const commentId = String(btn.dataset.deleteComment || '');
         if (!window.confirm('Delete this comment?')) return;
         setLoading(true);
         try {
@@ -1482,8 +1461,8 @@ async function handleAddCommentSubmit(event) {
   if (!supabase || !appState.profile || !activeCommentsPostId) return;
 
   const input = document.getElementById('comment-input');
-  const body = (input?.value || '').trim();
-  if (!body) return;
+  const content = (input?.value || '').trim();
+  if (!content) return;
 
   await refreshMyBlockedFlag();
   if (appState.profile.is_blocked) {
@@ -1497,7 +1476,7 @@ async function handleAddCommentSubmit(event) {
     const { error } = await supabase.from('post_comments').insert({
       post_id: activeCommentsPostId,
       user_id: appState.profile.id,
-      body
+      content
     });
     if (error) throw error;
     if (input) input.value = '';
@@ -1515,9 +1494,9 @@ export async function loadSavedPostsInto(containerEl) {
   try {
     const { data: savedRows, error: savedErr } = await supabase
       .from('saved_posts')
-      .select('post_id, created_at')
+      .select('*')
       .eq('user_id', appState.profile.id)
-      .order('created_at', { ascending: false });
+      .order('saved_at', { ascending: false });
 
     if (savedErr) throw savedErr;
 
@@ -1571,7 +1550,7 @@ function renderPostCardHtml(post) {
   const authorRole = post.profiles?.role || 'CR';
   const isVerified = isAuthorityRole(authorRole);
   const authorAvatar = sanitizeAvatarUrl(post.profiles?.avatar_url);
-  const batchCode = post.batches?.batch_code || 'ALL';
+  const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
   const posterUrl = resolvePosterImageUrl(post.image_url);
   const ctaUrl = sanitizeExternalUrl(post.cta_url);
@@ -1750,7 +1729,7 @@ function bindPostCardActions(containerEl, postsSource) {
 
   containerEl.querySelectorAll('[data-poll-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      handleCastPollVote(Number(btn.dataset.pollPost), Number(btn.dataset.pollOption));
+      handleCastPollVote(Number(btn.dataset.pollPost), String(btn.dataset.pollOption || ''));
     });
   });
 
@@ -1899,12 +1878,12 @@ export async function loadReelsFeed() {
   try {
     const { data, error } = await supabase
       .from('reels')
-      .select('*, profiles(full_name, role)')
+      .select('*')
       .order('created_at', { ascending: false })
       .limit(40);
 
     if (error) throw error;
-    cachedReels = data || [];
+    cachedReels = await attachProfiles(data || [], 'author_id');
 
     if (!cachedReels.length) {
       container.innerHTML = `
@@ -2010,7 +1989,7 @@ function renderUpcomingDeadlines(emptyQuery) {
 
   listEl.innerHTML = upcoming
     .map((post) => {
-      const batchCode = post.batches?.batch_code || 'ALL';
+      const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
       const linkUrl = sanitizeExternalUrl(post.cta_url) || sanitizeExternalUrl(post.drive_url);
       const dueStr = new Date(post.deadline_at).toLocaleString(undefined, {
         month: 'short',
@@ -2079,7 +2058,7 @@ function renderSearchResults() {
   renderUpcomingDeadlines(q.length === 0);
 
   const filtered = cachedPosts.filter((post) => {
-    const batchCode = post.batches?.batch_code || 'ALL';
+    const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
     if (searchBatchFilter !== 'ALL_FILTER' && batchCode !== searchBatchFilter && batchCode !== 'ALL') {
       return false;
     }

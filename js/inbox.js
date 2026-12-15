@@ -4,6 +4,7 @@ import {
   formatTimeAgo,
   getInitials,
   isAuthorityRole,
+  loadProfilesCache,
   sanitizeAvatarUrl,
   setLoading,
   showToast,
@@ -196,7 +197,7 @@ export async function loadInboxTab() {
     if (isAuthorityRole(profile.role)) {
       let query = supabase
         .from('tasks')
-        .select('*, profiles(full_name, prn, roll_no)')
+        .select('*')
         .order('created_at', { ascending: false });
 
       if (profile.role === 'BR') {
@@ -207,9 +208,13 @@ export async function loadInboxTab() {
         query = query.eq('target_role', 'CR');
       }
 
-      const { data: authTasks, error: authErr } = await query;
-      if (authErr) throw authErr;
-      renderAuthorityTasks(authTasks || []);
+      const [tasksRes, profilesMap] = await Promise.all([query, loadProfilesCache()]);
+      if (tasksRes.error) throw tasksRes.error;
+      const authTasks = (tasksRes.data || []).map((t) => ({
+        ...t,
+        profiles: profilesMap[t.student_id] || null
+      }));
+      renderAuthorityTasks(authTasks);
     }
   } catch (err) {
     showToast(err.message || 'Failed to load Problem Box.', 'error');
