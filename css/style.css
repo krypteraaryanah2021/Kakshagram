@@ -795,8 +795,8 @@ code {
 }
 
 .post-poster-wrap {
-  position: relative;
-  overflow: hidden;
+  display: flex;
+  flex-direction: column;
   border-top: 1px solid var(--border-subtle);
   border-bottom: 1px solid var(--border-subtle);
   background: #0a0a0d;
@@ -825,10 +825,8 @@ code {
 }
 
 .post-cta-bar-attached {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  width: 100%;
 }
 
 .post-cta-bar-standalone {

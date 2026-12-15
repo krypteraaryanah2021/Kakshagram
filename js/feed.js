@@ -10,6 +10,7 @@ import {
   isAuthorityRole,
   loadProfilesCache,
   openModal,
+  resolvePosterFallbackUrl,
   resolvePosterImageUrl,
   sanitizeAvatarUrl,
   sanitizeExternalUrl,
@@ -573,6 +574,7 @@ function renderViewerSlide() {
     const authorRole = slide.profiles?.role || 'CR';
     const avatarUrl = sanitizeAvatarUrl(slide.profiles?.avatar_url);
     const posterUrl = resolvePosterImageUrl(slide.image_url);
+    const posterFallbackUrl = resolvePosterFallbackUrl(slide.image_url);
     const driveUrl = sanitizeExternalUrl(slide.drive_url);
     const ctaUrl = sanitizeExternalUrl(slide.cta_url);
     const ctaLabel = slide.cta_label || 'Open Link';
@@ -584,7 +586,7 @@ function renderViewerSlide() {
     if (metaEl) {
       metaEl.innerHTML = `
         <div class="story-header-avatar">
-          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" />` : escapeHtml(authorRole)}
+          ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(authorRole)}" referrerpolicy="no-referrer" />` : escapeHtml(authorRole)}
         </div>
         <div class="story-header-text">
           <strong>${escapeHtml(authorRole)}</strong>
@@ -596,7 +598,18 @@ function renderViewerSlide() {
     const bodyEl = document.getElementById('story-viewer-body');
     if (bodyEl) {
       bodyEl.innerHTML = `
-        ${posterUrl ? `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(slide.title)}" class="story-poster-preview" />` : ''}
+        ${
+          posterUrl
+            ? `<img
+                src="${escapeHtml(posterUrl)}"
+                ${posterFallbackUrl ? `data-fallback="${escapeHtml(posterFallbackUrl)}"` : ''}
+                alt="${escapeHtml(slide.title)}"
+                class="story-poster-preview"
+                referrerpolicy="no-referrer"
+                onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
+              />`
+            : ''
+        }
         <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
         <div class="story-viewer-text">${escapeHtml(slide.body)}</div>
         <div class="post-tags">
@@ -1553,6 +1566,7 @@ function renderPostCardHtml(post) {
   const batchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
   const driveUrl = sanitizeExternalUrl(post.drive_url);
   const posterUrl = resolvePosterImageUrl(post.image_url);
+  const posterFallbackUrl = resolvePosterFallbackUrl(post.image_url);
   const ctaUrl = sanitizeExternalUrl(post.cta_url);
   const ctaLabel = post.cta_label || 'Open Link';
   const editable = canManageItem(post.author_id);
@@ -1580,7 +1594,7 @@ function renderPostCardHtml(post) {
       <div class="post-header">
         <div class="post-author-wrap">
           <div class="avatar-circle">
-            ${authorAvatar ? `<img src="${escapeHtml(authorAvatar)}" alt="${escapeHtml(authorName)}" />` : escapeHtml(getInitials(authorName))}
+            ${authorAvatar ? `<img src="${escapeHtml(authorAvatar)}" alt="${escapeHtml(authorName)}" referrerpolicy="no-referrer" />` : escapeHtml(getInitials(authorName))}
           </div>
           <div class="post-author-meta">
             <div class="post-author-line">
@@ -1603,7 +1617,15 @@ function renderPostCardHtml(post) {
       ${
         posterUrl
           ? `<div class="post-poster-wrap">
-              <img class="post-poster-img" src="${escapeHtml(posterUrl)}" alt="${escapeHtml(post.title)}" loading="lazy" />
+              <img
+                class="post-poster-img"
+                src="${escapeHtml(posterUrl)}"
+                ${posterFallbackUrl ? `data-fallback="${escapeHtml(posterFallbackUrl)}"` : ''}
+                alt="${escapeHtml(post.title)}"
+                loading="lazy"
+                referrerpolicy="no-referrer"
+                onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
+              />
               ${ctaBarHtml(true)}
             </div>`
           : ctaBarHtml(false)

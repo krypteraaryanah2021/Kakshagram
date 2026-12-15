@@ -104,7 +104,7 @@ export function sanitizeAvatarUrl(url) {
   return '';
 }
 
-export function resolvePosterImageUrl(rawUrl) {
+export function extractGoogleDriveFileId(rawUrl) {
   if (!rawUrl) return '';
   const trimmed = String(rawUrl).trim();
   if (!/^https?:\/\//i.test(trimmed)) return '';
@@ -113,19 +113,41 @@ export function resolvePosterImageUrl(rawUrl) {
     const parsed = new URL(trimmed);
     if (parsed.hostname.includes('drive.google.com')) {
       const pathMatch = parsed.pathname.match(/\/file\/d\/([A-Za-z0-9_-]+)/);
-      if (pathMatch && pathMatch[1]) {
-        return `https://drive.google.com/thumbnail?id=${pathMatch[1]}&sz=w1080`;
-      }
+      if (pathMatch && pathMatch[1]) return pathMatch[1];
+
       const idParam = parsed.searchParams.get('id');
-      if (idParam && /^[A-Za-z0-9_-]+$/.test(idParam)) {
-        return `https://drive.google.com/thumbnail?id=${idParam}&sz=w1080`;
-      }
+      if (idParam && /^[A-Za-z0-9_-]+$/.test(idParam)) return idParam;
+    }
+
+    if (parsed.hostname.includes('lh3.googleusercontent.com')) {
+      const lh3Match = parsed.pathname.match(/\/d\/([A-Za-z0-9_-]+)/);
+      if (lh3Match && lh3Match[1]) return lh3Match[1];
     }
   } catch {
     return '';
   }
+  return '';
+}
+
+export function resolvePosterImageUrl(rawUrl) {
+  if (!rawUrl) return '';
+  const trimmed = String(rawUrl).trim();
+  if (!/^https?:\/\//i.test(trimmed)) return '';
+
+  const driveId = extractGoogleDriveFileId(trimmed);
+  if (driveId) {
+    return `https://lh3.googleusercontent.com/d/${driveId}`;
+  }
 
   return trimmed;
+}
+
+export function resolvePosterFallbackUrl(rawUrl) {
+  const driveId = extractGoogleDriveFileId(rawUrl);
+  if (driveId) {
+    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1200`;
+  }
+  return '';
 }
 
 export function formatCompactTimeAgo(isoString) {
