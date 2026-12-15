@@ -88,11 +88,14 @@ export async function handleLogout() {
 async function fetchOwnProfile(userId) {
   const { data, error } = await supabase
     .from('profiles')
-    .select('*, batches(id, batch_code)')
+    .select('*')
     .eq('id', userId)
     .maybeSingle();
 
   if (error) throw error;
+  if (data && !data.batches && data.batch_id) {
+    data.batches = { id: data.batch_id, batch_code: appState.batchesById[data.batch_id] || '' };
+  }
   return data;
 }
 
@@ -221,10 +224,13 @@ async function handleOnboardingSubmit(event) {
         role: 'student',
         is_approved: false
       })
-      .select('*, batches(id, batch_code)')
+      .select('*')
       .single();
 
     if (error) throw error;
+    if (data && !data.batches && data.batch_id) {
+      data.batches = { id: data.batch_id, batch_code: appState.batchesById[data.batch_id] || batchCode };
+    }
 
     await logOnboardingToGoogleSheet({
       timestamp: new Date().toISOString(),

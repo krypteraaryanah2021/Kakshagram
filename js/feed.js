@@ -689,9 +689,10 @@ function renderHomeTrackersSection() {
   if (!section || !appState.profile) return;
 
   const myBatchId = appState.profile.batch_id;
+  const myBatchCode = appState.profile.batch || appState.batchesById[myBatchId] || 'ALL';
   const relevant = cachedHomeTrackers.filter((task) => {
-    const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
-    return batchCode === 'ALL' || task.batch_id === myBatchId;
+    const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
+    return batchCode === 'ALL' || batchCode === myBatchCode || (task.batch_id && task.batch_id === myBatchId);
   });
 
   const pendingTasks = relevant.filter((t) => !myCompletedTaskIds.has(t.id));
@@ -730,7 +731,7 @@ function renderHomeTrackersSection() {
       visibleTasks
         .map((task) => {
           const isDone = myCompletedTaskIds.has(task.id);
-          const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+          const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
           const formUrl = sanitizeExternalUrl(task.form_url);
           const dueBadge =
             task.deadline_at && new Date(task.deadline_at).getTime() >= Date.now()
@@ -962,7 +963,7 @@ async function openPollVotersModal(postId) {
       supabase.from('poll_votes').select('*').eq('post_id', postId),
       supabase
         .from('profiles')
-        .select('id, full_name, roll_no, batch_id, batches(batch_code)')
+        .select('*')
         .eq('is_approved', true)
     ]);
 
@@ -1253,7 +1254,7 @@ async function openAcknowledgementsModal(postId) {
       supabase.from('post_acknowledgements').select('*').eq('post_id', postId),
       supabase
         .from('profiles')
-        .select('id, full_name, roll_no, batch_id, batches(batch_code)')
+        .select('*')
         .eq('is_approved', true)
     ]);
 
@@ -1827,7 +1828,7 @@ export async function loadHomeFeed() {
         .order('time_slot', { ascending: true }),
       supabase
         .from('cr_tasks')
-        .select('*, batches(batch_code)')
+        .select('*')
         .eq('is_archived', false)
         .order('deadline_at', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: false }),

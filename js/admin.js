@@ -528,11 +528,11 @@ async function fetchAdminProfiles() {
     const [profilesRes, tasksRes, completionsRes] = await Promise.all([
       supabase
         .from('profiles')
-        .select('*, batches(batch_code)')
+        .select('*')
         .order('created_at', { ascending: false }),
       supabase
         .from('cr_tasks')
-        .select('*, batches(batch_code)')
+        .select('*')
         .eq('is_archived', false)
         .order('created_at', { ascending: false }),
       supabase
@@ -563,12 +563,13 @@ async function fetchAdminProfiles() {
 /* ==================== CR TRACKERS LIST & STATUS DASHBOARD ==================== */
 
 function getTargetStudentsForTask(task) {
-  const targetBatchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  const targetBatchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
   return cachedProfiles
     .filter((p) => {
       if (!p.is_approved) return false;
       if (targetBatchCode === 'ALL') return true;
-      return p.batch_id === task.batch_id;
+      const studentBatchCode = p.batch || appState.batchesById[p.batch_id] || '';
+      return studentBatchCode === targetBatchCode || (task.batch_id && p.batch_id === task.batch_id);
     })
     .sort((a, b) => {
       const rollCmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
@@ -582,7 +583,7 @@ function getTargetStudentsForTask(task) {
 
 function renderAdminTrackersList(listEl) {
   const filteredTasks = cachedCrTasks.filter((task) => {
-    const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+    const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
     if (adminBatchFilter !== 'ALL' && batchCode !== adminBatchFilter && batchCode !== 'ALL') {
       return false;
     }
@@ -601,7 +602,7 @@ function renderAdminTrackersList(listEl) {
 
   listEl.innerHTML = filteredTasks
     .map((task) => {
-      const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+      const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
       const targetStudents = getTargetStudentsForTask(task);
       const targetIds = new Set(targetStudents.map((s) => s.id));
       const completedCount = cachedTaskCompletions.filter(
@@ -690,7 +691,7 @@ async function handleCreateTrackerSubmit(event) {
       title,
       category,
       form_url: formUrl,
-      batch_id: batchId,
+      target_batch: batchCode || 'ALL',
       deadline_at: deadlineAt,
       is_archived: false
     });
@@ -743,7 +744,7 @@ function buildTrackerDashboardData(task) {
 function renderTrackerDashboard() {
   if (!activeDashboardTask) return;
   const task = activeDashboardTask;
-  const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
   const { targetStudents, pending, completed } = buildTrackerDashboardData(task);
 
   const titleEl = document.getElementById('tracker-dash-title');
@@ -856,7 +857,7 @@ async function copyTextToClipboard(text) {
 async function handleCopyPendingWhatsApp() {
   if (!activeDashboardTask) return;
   const task = activeDashboardTask;
-  const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || 'ALL';
+  const batchCode = task.target_batch || appState.batchesById[task.batch_id] || 'ALL';
   const { targetStudents, pending } = buildTrackerDashboardData(task);
 
   let text = '';

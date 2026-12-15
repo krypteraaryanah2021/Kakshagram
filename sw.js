@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakshagram-v13';
+const CACHE_NAME = 'kakshagram-v14';
 
 const APP_SHELL_ASSETS = [
   './',

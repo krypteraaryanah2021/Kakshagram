@@ -51,7 +51,7 @@ function renderStudentTasks(tasks) {
         </div>
         <p class="task-problem">${escapeHtml(task.problem_text)}</p>
         <div class="task-footer">
-          <span class="post-subline">Batch ${escapeHtml(task.batches?.batch_code || '')} · ${escapeHtml(formatTimeAgo(task.created_at))}</span>
+          <span class="post-subline">Batch ${escapeHtml(task.batches?.batch_code || appState.batchesById[task.batch_id] || '')} · ${escapeHtml(formatTimeAgo(task.created_at))}</span>
         </div>
       </article>
     `
@@ -83,7 +83,7 @@ function renderAuthorityTasks(tasks) {
       const studentName = task.profiles?.full_name || 'Student';
       const studentPrn = task.profiles?.prn || '';
       const studentRoll = task.profiles?.roll_no || '';
-      const batchCode = task.batches?.batch_code || '';
+      const batchCode = task.batches?.batch_code || appState.batchesById[task.batch_id] || '';
 
       return `
         <article class="task-card" data-task-id="${task.id}">
@@ -185,7 +185,7 @@ export async function loadInboxTab() {
     // 1. Always load user's own submitted queries
     const { data: myTasks, error: myErr } = await supabase
       .from('tasks')
-      .select('*, batches(batch_code)')
+      .select('*')
       .eq('student_id', profile.id)
       .order('created_at', { ascending: false });
 
@@ -196,7 +196,7 @@ export async function loadInboxTab() {
     if (isAuthorityRole(profile.role)) {
       let query = supabase
         .from('tasks')
-        .select('*, profiles(full_name, prn, roll_no), batches(batch_code)')
+        .select('*, profiles(full_name, prn, roll_no)')
         .order('created_at', { ascending: false });
 
       if (profile.role === 'BR') {
