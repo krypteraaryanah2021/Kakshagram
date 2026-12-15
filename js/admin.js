@@ -21,25 +21,22 @@ let adminBatchFilter = 'ALL';
 let cachedProfiles = [];
 let cachedCrTasks = [];
 let cachedTaskCompletions = [];
-let activeSemesterLabel = 'SY-Sem4';
-let hasFetchedSemester = false;
+const ACTIVE_SEMESTER_STORAGE_KEY = 'active_semester';
 
-async function ensureActiveSemesterLabel() {
-  if (hasFetchedSemester || !supabase) return activeSemesterLabel;
+function getActiveSemesterLabel() {
   try {
-    const { data, error } = await supabase
-      .from('app_settings')
-      .select('value')
-      .eq('key', 'active_semester')
-      .maybeSingle();
-    if (!error && data?.value) {
-      activeSemesterLabel = data.value;
-    }
-    hasFetchedSemester = true;
+    return localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
   } catch {
-    // Keep default fallback
+    return 'SY-Sem4';
   }
-  return activeSemesterLabel;
+}
+
+function setActiveSemesterLabel(label) {
+  try {
+    localStorage.setItem(ACTIVE_SEMESTER_STORAGE_KEY, label);
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 let activeDashboardTask = null;
@@ -276,28 +273,27 @@ async function handleCreateSubmit(event) {
 
       showToast('Updated successfully!', 'success');
     } else {
-      await ensureActiveSemesterLabel();
-      const { data: insertedPost, error } = await supabase
-        .from('posts')
-        .insert({
-          author_id: appState.profile.id,
-          title,
-          body,
-          subject_tag: subjectTag,
-          drive_url: driveUrl,
-          image_url: imageUrl,
-          cta_label: ctaLabel,
-          cta_url: ctaUrl,
-          deadline_at: deadlineAt,
-          batch_id: batchId,
-          is_story: isStory,
-          expires_at: expiresAt,
-          is_archived: false,
-          semester_label: activeSemesterLabel
-        })
-        .select('id')
-        .single();
-      if (error) throw error;
+      const postPayload = {
+        author_id: appState.profile.id,
+        title,
+        body,
+        subject_tag: subjectTag,
+        drive_url: driveUrl,
+        image_url: imageUrl,
+        cta_label: ctaLabel,
+        cta_url: ctaUrl,
+        deadline_at: deadlineAt,
+        batch_id: batchId,
+        is_story: isStory,
+        expires_at: expiresAt,
+        is_archived: false
+      };
+
+      const { data: insertedPost, error } = await insertPostWithFallback(postPayload);
+      if (error) {
+        console.error('Posts insert error:', error.message, error.details);
+        throw error;
+      }
 
       if (pollEnabled && insertedPost?.id) {
         const optionRows = pollOptionTexts.map((text, idx) => ({
@@ -306,7 +302,10 @@ async function handleCreateSubmit(event) {
           sort_order: idx
         }));
         const { error: pollErr } = await supabase.from('poll_options').insert(optionRows);
-        if (pollErr) throw pollErr;
+        if (pollErr) {
+          console.error('Poll options insert error:', pollErr.message, pollErr.details);
+          throw pollErr;
+        }
       }
 
       showToast(isStory ? '24h Story posted!' : 'Notice published!', 'success');
@@ -315,10 +314,34 @@ async function handleCreateSubmit(event) {
     closeModal('modal-create');
     await Promise.all([loadHomeFeed(), loadSearchCatalog()]);
   } catch (err) {
+    console.error('Publish failed:', err.message, err.details);
     showToast(err.message || 'Failed to save content.', 'error');
   } finally {
     setLoading(false);
   }
+}
+
+async function insertPostWithFallback(payload) {
+  let currentPayload = { ...payload };
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const res = await supabase
+      .from('posts')
+      .insert(currentPayload)
+      .select('id')
+      .single();
+
+    if (!res.error) return res;
+
+    console.error('Supabase posts insert error:', res.error.message, res.error.details);
+
+    const missingColMatch = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+    if (missingColMatch && missingColMatch[1] && Object.prototype.hasOwnProperty.call(currentPayload, missingColMatch[1])) {
+      delete currentPayload[missingColMatch[1]];
+      continue;
+    }
+    return res;
+  }
+  return { data: null, error: new Error('Failed to insert post.') };
 }
 
 async function syncPostPollOptions(postId, optionTexts) {
@@ -502,7 +525,7 @@ async function fetchAdminProfiles() {
   if (!supabase) return;
   setLoading(true);
   try {
-    const [profilesRes, tasksRes, completionsRes, semRes] = await Promise.all([
+    const [profilesRes, tasksRes, completionsRes] = await Promise.all([
       supabase
         .from('profiles')
         .select('*, batches(batch_code)')
@@ -514,23 +537,15 @@ async function fetchAdminProfiles() {
         .order('created_at', { ascending: false }),
       supabase
         .from('task_completions')
-        .select('*'),
-      supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'active_semester')
-        .maybeSingle()
+        .select('*')
     ]);
 
     if (profilesRes.error) throw profilesRes.error;
     if (tasksRes.error) throw tasksRes.error;
     if (completionsRes.error) throw completionsRes.error;
 
-    if (!semRes.error && semRes.data?.value) {
-      activeSemesterLabel = semRes.data.value;
-    }
     const semEl = document.getElementById('active-semester-label');
-    if (semEl) semEl.textContent = activeSemesterLabel;
+    if (semEl) semEl.textContent = getActiveSemesterLabel();
 
     cachedProfiles = profilesRes.data || [];
     cachedCrTasks = tasksRes.data || [];
@@ -670,7 +685,6 @@ async function handleCreateTrackerSubmit(event) {
 
   setLoading(true);
   try {
-    await ensureActiveSemesterLabel();
     const { error } = await supabase.from('cr_tasks').insert({
       created_by: appState.profile.id,
       title,
@@ -678,10 +692,12 @@ async function handleCreateTrackerSubmit(event) {
       form_url: formUrl,
       batch_id: batchId,
       deadline_at: deadlineAt,
-      is_archived: false,
-      semester_label: activeSemesterLabel
+      is_archived: false
     });
-    if (error) throw error;
+    if (error) {
+      console.error('CR task insert error:', error.message, error.details);
+      throw error;
+    }
 
     document.getElementById('form-create-tracker')?.reset();
     document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
@@ -968,12 +984,13 @@ function suggestNextSemesterLabel(current) {
 async function handleArchiveCurrentSemester() {
   if (!supabase || appState.profile?.role !== 'CR') return;
 
+  const currentSemester = getActiveSemesterLabel();
   const confirmed = window.confirm(
-    `Archive all current posts and trackers under "${activeSemesterLabel}"?\n\nThey will be hidden from students (with is_archived = true) but preserved in Supabase.`
+    `Archive all current posts and trackers under "${currentSemester}"?\n\nThey will be hidden from students (with is_archived = true) but preserved in Supabase.`
   );
   if (!confirmed) return;
 
-  const suggested = suggestNextSemesterLabel(activeSemesterLabel);
+  const suggested = suggestNextSemesterLabel(currentSemester);
   const nextRaw = window.prompt('Enter the new active semester label:', suggested);
   if (nextRaw === null) return;
   const nextLabel = nextRaw.trim();
@@ -984,28 +1001,22 @@ async function handleArchiveCurrentSemester() {
 
   setLoading(true);
   try {
-    const [postsUpd, tasksUpd, semUpd] = await Promise.all([
+    const [postsUpd, tasksUpd] = await Promise.all([
       supabase.from('posts').update({ is_archived: true }).eq('is_archived', false),
-      supabase.from('cr_tasks').update({ is_archived: true }).eq('is_archived', false),
-      supabase
-        .from('app_settings')
-        .upsert(
-          { key: 'active_semester', value: nextLabel, updated_at: new Date().toISOString() },
-          { onConflict: 'key' }
-        )
+      supabase.from('cr_tasks').update({ is_archived: true }).eq('is_archived', false)
     ]);
 
     if (postsUpd.error) throw postsUpd.error;
     if (tasksUpd.error) throw tasksUpd.error;
-    if (semUpd.error) throw semUpd.error;
 
-    activeSemesterLabel = nextLabel;
+    setActiveSemesterLabel(nextLabel);
     const semEl = document.getElementById('active-semester-label');
     if (semEl) semEl.textContent = nextLabel;
 
     showToast(`Archived previous semester. Active semester is now ${nextLabel}.`, 'success');
     await Promise.all([fetchAdminProfiles(), loadHomeFeed(), loadSearchCatalog()]);
   } catch (err) {
+    console.error('Archive semester error:', err.message, err.details);
     showToast(err.message || 'Could not archive semester.', 'error');
   } finally {
     setLoading(false);
