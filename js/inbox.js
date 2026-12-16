@@ -1122,16 +1122,12 @@ export async function loadProfileTab() {
   const unlocked2 = isLevel2Unlocked();
   const unlocked3 = isLevel3Unlocked();
 
-  if (tier2Btn) tier2Btn.classList.toggle('hidden', !eligible2 || unlocked2);
+  if (tier2Btn) {
+    tier2Btn.classList.toggle('hidden', !eligible2);
+    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Authority Access';
+  }
   if (tierPill) {
-    if (unlocked2) {
-      tierPill.textContent = unlocked3 ? 'Authority Level 3' : 'Authority Level 2';
-      tierPill.title = 'Tap to return to Student View';
-      tierPill.classList.toggle('tier-3', unlocked3);
-      tierPill.classList.remove('hidden');
-    } else {
-      tierPill.classList.add('hidden');
-    }
+    tierPill.classList.add('hidden');
   }
 
   renderProfileCard();
@@ -1231,7 +1227,13 @@ export function initInboxAndProfileModule() {
     });
   });
 
-  document.getElementById('btn-profile-level2-unlock')?.addEventListener('click', () => openTierUnlockModal(2));
+  document.getElementById('btn-profile-level2-unlock')?.addEventListener('click', () => {
+    if (isLevel2Unlocked()) {
+      lockToLevel1();
+    } else {
+      openTierUnlockModal(2);
+    }
+  });
   document.getElementById('profile-tier-pill')?.addEventListener('click', lockToLevel1);
   document.getElementById('btn-profile-logout-top')?.addEventListener('click', handleLogout);
   document.getElementById('btn-profile-menu')?.addEventListener('click', openProfileMenuModal);

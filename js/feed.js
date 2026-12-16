@@ -169,14 +169,120 @@ function canViewPollVoters(post) {
   if (!isLevel2Unlocked()) return false;
   const conf = getPollConfidentiality(post);
   if (conf === 'anonymous') return false;
-  if (conf === 'cr_only') return appState.profile?.role === 'CR';
+  if (conf === 'cr_only') return appState.profile?.role === 'CR' && isLevel3Unlocked();
   return true;
 }
 
 function formatRelativeAgo(isoString) {
   const compact = formatCompactTimeAgo(isoString);
-  if (!compact || compact === 'now') return 'just now';
+  if (!compact || compact === 'now') return 'JUST NOW';
   return `${compact} ago`;
+}
+
+const SUBJECT_COLOR_MAP = {
+  FDS: { bg: '#DBEAFE', text: '#1E40AF' },
+  OOP: { bg: '#EDE9FE', text: '#5B21B6' },
+  OOPL: { bg: '#EDE9FE', text: '#5B21B6' },
+  DCN: { bg: '#D1FAE5', text: '#065F46' },
+  DCNL: { bg: '#D1FAE5', text: '#065F46' },
+  BIOT: { bg: '#FEF3C7', text: '#92400E' },
+  BIOTL: { bg: '#FEF3C7', text: '#92400E' },
+  MDM: { bg: '#FFE4E6', text: '#9F1239' },
+  PAS: { bg: '#FFE4E6', text: '#9F1239' },
+  RAD: { bg: '#CFFAFE', text: '#155E75' },
+  FCTC: { bg: '#CFFAFE', text: '#155E75' },
+  DT: { bg: '#CFFAFE', text: '#155E75' }
+};
+
+const SUBJECT_FALLBACK_PALETTE = [
+  { bg: '#E0E7FF', text: '#3730A3' },
+  { bg: '#FCE7F3', text: '#9D174D' },
+  { bg: '#DCFCE7', text: '#166534' },
+  { bg: '#FFEDD5', text: '#9A3412' },
+  { bg: '#F3E8FF', text: '#6B21A8' },
+  { bg: '#E0F2FE', text: '#075985' }
+];
+
+function getSubjectPillColors(subjectTag) {
+  const key = String(subjectTag || 'General').trim().toUpperCase();
+  if (SUBJECT_COLOR_MAP[key]) return SUBJECT_COLOR_MAP[key];
+  let hash = 0;
+  for (let i = 0; i < key.length; i += 1) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return SUBJECT_FALLBACK_PALETTE[hash % SUBJECT_FALLBACK_PALETTE.length];
+}
+
+function formatBatchLabel(batchCode) {
+  const clean = String(batchCode || 'ALL').trim().toUpperCase();
+  if (clean === 'B1') return 'Batch 1';
+  if (clean === 'B2') return 'Batch 2';
+  if (clean === 'B3') return 'Batch 3';
+  if (!clean || clean === 'ALL') return 'All';
+  return batchCode;
+}
+
+function formatPosterInstructionsHtml(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return '';
+
+  const lines = text.split(/\r?\n/);
+  const blocks = [];
+  let listType = null;
+  let listItems = [];
+  let paraLines = [];
+
+  const flushList = () => {
+    if (!listType || !listItems.length) return;
+    blocks.push(`<${listType}>${listItems.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</${listType}>`);
+    listType = null;
+    listItems = [];
+  };
+
+  const flushPara = () => {
+    if (!paraLines.length) return;
+    blocks.push(`<p class="white-poster-p">${paraLines.map((l) => escapeHtml(l)).join('<br />')}</p>`);
+    paraLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      flushList();
+      flushPara();
+      continue;
+    }
+
+    const bulletMatch = rawLine.match(/^\s*[-*\u2022]\s+(.+)$/);
+    if (bulletMatch) {
+      flushPara();
+      if (listType && listType !== 'ul') flushList();
+      listType = 'ul';
+      listItems.push(bulletMatch[1].trim());
+      continue;
+    }
+
+    const numMatch = rawLine.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (numMatch) {
+      flushPara();
+      if (listType && listType !== 'ol') flushList();
+      listType = 'ol';
+      listItems.push(numMatch[1].trim());
+      continue;
+    }
+
+    flushList();
+    paraLines.push(rawLine.trimEnd());
+  }
+
+  flushList();
+  flushPara();
+  return blocks.join('');
+}
+
+function parsePostIdAttr(val) {
+  const s = String(val ?? '').trim();
+  return /^\d+$/.test(s) ? Number(s) : s;
 }
 
 function getLocalDateKey(date = new Date()) {
@@ -1903,9 +2009,21 @@ function renderPostCardHtml(post) {
   const driveUrl = sanitizeExternalUrl(post.drive_url);
   const posterUrl = resolvePosterImageUrl(post.image_url);
   const posterFallbackUrl = resolvePosterFallbackUrl(post.image_url);
-  const ctaUrl = sanitizeExternalUrl(post.cta_url);
+  const ctaUrl = sanitizeExternalUrl(post.link_url || post.cta_url);
   const ctaLabel = post.cta_label || 'Open Link';
   const editable = canManageItem(post.author_id, post.batch_id, 'can_post');
+
+  const subjectTag = post.subject_tag || 'General';
+  const subjectColors = getSubjectPillColors(subjectTag);
+  const batchPillLabel = formatBatchLabel(batchCode);
+  const rawInstructions = String(post.instructions || '').trim();
+  const rawDescription = String(post.description || '').trim();
+  const rawBody = String(post.body || '').trim();
+  const posterInstructionsText = rawInstructions || rawBody || rawDescription;
+  const posterInstructionsHtml = formatPosterInstructionsHtml(posterInstructionsText);
+  const showOutsideDescription = Boolean(
+    rawDescription && (rawInstructions || (rawBody && rawBody !== rawDescription))
+  );
 
   const likes = cachedLikesByPost.get(post.id) || [];
   const isLiked = likes.some((l) => l.user_id === appState.profile?.id);
@@ -1946,26 +2064,22 @@ function renderPostCardHtml(post) {
               ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>`
               : ''
           }
-          <span class="pill-badge pill-batch">${escapeHtml(batchCode)}</span>
         </div>
       </div>
 
-      ${
-        post.title || post.deadline_at
-          ? `<div class="post-white-panel">
-              ${post.title ? `<div class="post-white-panel-title">${escapeHtml(post.title)}</div>` : ''}
-              <div class="post-white-panel-meta">
-                <span>#${escapeHtml(post.subject_tag || 'General')}</span>
-                <span>• Batch ${escapeHtml(batchCode)}</span>
-                ${
-                  post.deadline_at
-                    ? `<span>• Due ${escapeHtml(new Date(post.deadline_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</span>`
-                    : ''
-                }
-              </div>
-            </div>`
-          : ''
-      }
+      <div class="post-white-panel">
+        <div class="white-poster-top-row">
+          <span class="subject-tag-pill" style="background:${subjectColors.bg};color:${subjectColors.text};">#${escapeHtml(subjectTag)}</span>
+          <span class="white-poster-batch-pill">${escapeHtml(batchPillLabel)}</span>
+        </div>
+        ${post.title ? `<div class="white-poster-title">${escapeHtml(post.title)}</div>` : ''}
+        ${posterInstructionsHtml ? `<div class="white-poster-instructions">${posterInstructionsHtml}</div>` : ''}
+        ${
+          post.deadline_at
+            ? `<div class="white-poster-deadline-meta">Due ${escapeHtml(new Date(post.deadline_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div>`
+            : ''
+        }
+      </div>
 
       ${
         posterUrl
@@ -1974,7 +2088,7 @@ function renderPostCardHtml(post) {
                 class="post-poster-img"
                 src="${escapeHtml(posterUrl)}"
                 ${posterFallbackUrl ? `data-fallback="${escapeHtml(posterFallbackUrl)}"` : ''}
-                alt="${escapeHtml(post.title)}"
+                alt="${escapeHtml(post.title || subjectTag)}"
                 loading="lazy"
                 referrerpolicy="no-referrer"
                 onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}else{this.style.display='none';}"
@@ -2034,7 +2148,11 @@ function renderPostCardHtml(post) {
       </div>
 
       <div class="post-content-pad">
-        <p class="post-caption"><span class="author-name">${escapeHtml(authorName)}</span> <span class="post-caption-title">${escapeHtml(post.title)}</span>${post.body ? ` — ${escapeHtml(post.body)}` : ''}</p>
+        ${
+          showOutsideDescription
+            ? `<p class="post-caption"><span class="author-name">${escapeHtml(authorName)}</span> ${escapeHtml(rawDescription)}</p>`
+            : ''
+        }
 
         ${renderPollHtml(post)}
 
@@ -2067,59 +2185,58 @@ function renderPostCardHtml(post) {
 function bindPostCardActions(containerEl, postsSource) {
   containerEl.querySelectorAll('[data-like-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      togglePostLike(Number(btn.dataset.likePost));
+      togglePostLike(parsePostIdAttr(btn.dataset.likePost));
     });
   });
 
   containerEl.querySelectorAll('[data-comment-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openCommentsModal(Number(btn.dataset.commentPost), postsSource);
+      openCommentsModal(parsePostIdAttr(btn.dataset.commentPost), postsSource);
     });
   });
 
   containerEl.querySelectorAll('[data-ack-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      togglePostAcknowledgement(Number(btn.dataset.ackPost));
+      togglePostAcknowledgement(parsePostIdAttr(btn.dataset.ackPost));
     });
   });
 
   containerEl.querySelectorAll('[data-view-acks]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openAcknowledgementsModal(Number(btn.dataset.viewAcks));
+      openAcknowledgementsModal(parsePostIdAttr(btn.dataset.viewAcks));
     });
   });
 
   containerEl.querySelectorAll('[data-share-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const target = postsSource.find((p) => p.id === Number(btn.dataset.sharePost));
+      const target = postsSource.find((p) => String(p.id) === String(btn.dataset.sharePost));
       if (target) sharePostToWhatsApp(target);
     });
   });
 
   containerEl.querySelectorAll('[data-save-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      toggleSavedPost(Number(btn.dataset.savePost));
+      toggleSavedPost(parsePostIdAttr(btn.dataset.savePost));
     });
   });
 
   containerEl.querySelectorAll('[data-poll-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      handleCastPollVote(Number(btn.dataset.pollPost), String(btn.dataset.pollOption || ''));
+      handleCastPollVote(parsePostIdAttr(btn.dataset.pollPost), String(btn.dataset.pollOption || ''));
     });
   });
 
   containerEl.querySelectorAll('[data-view-voters]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      openPollVotersModal(Number(btn.dataset.viewVoters));
+      openPollVotersModal(parsePostIdAttr(btn.dataset.viewVoters));
     });
   });
 
   containerEl.querySelectorAll('[data-edit-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = Number(btn.dataset.editPost);
-      const target = postsSource.find((p) => p.id === id);
+      const target = postsSource.find((p) => String(p.id) === String(btn.dataset.editPost));
       if (target) {
-        target._pollOptions = cachedPollOptionsByPost.get(id) || [];
+        target._pollOptions = cachedPollOptionsByPost.get(target.id) || [];
         openCreateModal('post', target);
       }
     });
@@ -2127,7 +2244,7 @@ function bindPostCardActions(containerEl, postsSource) {
 
   containerEl.querySelectorAll('[data-delete-post]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      const id = Number(btn.dataset.deletePost);
+      const id = parsePostIdAttr(btn.dataset.deletePost);
       await deletePostById(id);
     });
   });

@@ -64,10 +64,34 @@ function populateBatchSelectForWrite(selectEl, preferredBatch = 'ALL') {
   }
 }
 
+function populatePollConfidentialityOptions(selectedValue = 'authorities') {
+  const confSelect = document.getElementById('create-poll-confidentiality');
+  if (!confSelect) return;
+
+  const canSeeCrOnly = isLevel3Unlocked();
+  const options = [
+    { value: 'authorities', label: 'Authorities Only' },
+    ...(canSeeCrOnly ? [{ value: 'cr_only', label: 'Only CR' }] : []),
+    { value: 'anonymous', label: 'Anonymous' }
+  ];
+
+  confSelect.innerHTML = options
+    .map((opt) => `<option value="${opt.value}">${opt.label}</option>`)
+    .join('');
+
+  const safeValue =
+    selectedValue === 'cr_only' && !canSeeCrOnly
+      ? 'authorities'
+      : options.some((opt) => opt.value === selectedValue)
+        ? selectedValue
+        : 'authorities';
+  confSelect.value = safeValue;
+}
+
 function renderPollOptionInputs(optionTexts = ['', ''], confidentiality = 'authorities') {
   const listEl = document.getElementById('create-poll-list');
+  populatePollConfidentialityOptions(confidentiality);
   const confSelect = document.getElementById('create-poll-confidentiality');
-  if (confSelect) confSelect.value = confidentiality || 'authorities';
   if (!listEl) return;
 
   const items = optionTexts.length >= 2 ? optionTexts : ['', ''];
@@ -113,6 +137,7 @@ function setCreateTypeUI(type) {
   const isPost = type === 'post';
   document.getElementById('create-batch-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-body-group')?.classList.toggle('hidden', isReel);
+  document.getElementById('create-description-group')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-drive-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
@@ -161,7 +186,7 @@ export function openCreateModal(type = 'post', existingItem = null) {
     return;
   }
 
-  if (existingItem && resolvedInitialType === 'post' && !canWriteToBatch(existingItem.batch_id)) {
+  if (existingItem && !canWriteToBatch(existingItem.batch_id)) {
     showToast('You can only edit posts in your allowed batches.', 'error');
     return;
   }
@@ -195,11 +220,21 @@ export function openCreateModal(type = 'post', existingItem = null) {
     } else {
       const batchCode = existingItem.batches?.batch_code || appState.batchesById[existingItem.batch_id] || 'ALL';
       populateBatchSelectForWrite(batchSelect, batchCode);
-      document.getElementById('create-body').value = existingItem.body || '';
+      const hasExplicitInstructions = Boolean(String(existingItem.instructions || '').trim());
+      const posterInstructionsVal = hasExplicitInstructions
+        ? existingItem.instructions
+        : (existingItem.body || existingItem.description || '');
+      const extraCaptionVal =
+        hasExplicitInstructions || (existingItem.body && existingItem.body !== existingItem.description)
+          ? (existingItem.description || '')
+          : '';
+      document.getElementById('create-body').value = posterInstructionsVal;
+      const descInput = document.getElementById('create-description');
+      if (descInput) descInput.value = extraCaptionVal;
       document.getElementById('create-drive-url').value = existingItem.drive_url || '';
       document.getElementById('create-image-url').value = existingItem.image_url || '';
       document.getElementById('create-cta-label').value = existingItem.cta_label || '';
-      document.getElementById('create-cta-url').value = existingItem.cta_url || '';
+      document.getElementById('create-cta-url').value = existingItem.link_url || existingItem.cta_url || '';
       document.getElementById('create-deadline-at').value = toLocalDatetimeInputValue(existingItem.deadline_at);
 
       if (Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
@@ -661,7 +696,8 @@ async function handleCreateSubmit(event) {
     // Notice Post or 24h Story
     const batchCode = document.getElementById('create-batch').value;
     const batchId = batchCode === 'ALL' ? null : (appState.batchesByCode[batchCode] ?? null);
-    const body = document.getElementById('create-body').value.trim();
+    const instructions = document.getElementById('create-body').value.trim();
+    const extraDescription = (document.getElementById('create-description')?.value || '').trim() || null;
     const rawDrive = document.getElementById('create-drive-url').value.trim();
     const driveUrl = rawDrive ? sanitizeExternalUrl(rawDrive) : null;
     const rawImage = document.getElementById('create-image-url').value.trim();
@@ -702,7 +738,9 @@ async function handleCreateSubmit(event) {
           .map((el) => (el.value || '').trim())
           .filter(Boolean)
       : [];
-    const pollConfidentiality = document.getElementById('create-poll-confidentiality')?.value || 'authorities';
+    const pollConfidentialityRaw = document.getElementById('create-poll-confidentiality')?.value || 'authorities';
+    const pollConfidentiality =
+      pollConfidentialityRaw === 'cr_only' && !isLevel3Unlocked() ? 'authorities' : pollConfidentialityRaw;
     const pollMetaJson = pollEnabled
       ? { confidentiality: pollConfidentiality, options: pollOptionTexts }
       : null;
@@ -720,22 +758,23 @@ async function handleCreateSubmit(event) {
     }
 
     if (editId) {
-      const postId = Number(editId);
-      const { error } = await supabase
-        .from('posts')
-        .update({
-          title,
-          body,
-          subject_tag: subjectTag,
-          drive_url: driveUrl,
-          image_url: imageUrl,
-          cta_label: ctaLabel,
-          cta_url: ctaUrl,
-          deadline_at: deadlineAt,
-          batch_id: batchId,
-          poll_options: pollMetaJson
-        })
-        .eq('id', postId);
+      const postId = /^\d+$/.test(String(editId).trim()) ? Number(editId) : String(editId).trim();
+      const updatePayload = {
+        title,
+        instructions,
+        body: instructions,
+        description: extraDescription,
+        subject_tag: subjectTag,
+        drive_url: driveUrl,
+        image_url: imageUrl,
+        cta_label: ctaLabel,
+        cta_url: ctaUrl,
+        link_url: ctaUrl,
+        deadline_at: deadlineAt,
+        batch_id: batchId,
+        poll_options: pollMetaJson
+      };
+      const { error } = await updatePostWithFallback(postId, updatePayload);
       if (error) {
         console.error('Posts update error:', error.message, error.details);
         throw error;
@@ -750,12 +789,15 @@ async function handleCreateSubmit(event) {
       const postPayload = {
         author_id: appState.profile.id,
         title,
-        body,
+        instructions,
+        body: instructions,
+        description: extraDescription,
         subject_tag: subjectTag,
         drive_url: driveUrl,
         image_url: imageUrl,
         cta_label: ctaLabel,
         cta_url: ctaUrl,
+        link_url: ctaUrl,
         deadline_at: deadlineAt,
         batch_id: batchId,
         is_story: false,
@@ -799,7 +841,7 @@ async function handleCreateSubmit(event) {
 
 async function insertPostWithFallback(payload) {
   let currentPayload = { ...payload };
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const res = await supabase
       .from('posts')
       .insert(currentPayload)
@@ -818,6 +860,28 @@ async function insertPostWithFallback(payload) {
     return res;
   }
   return { data: null, error: new Error('Failed to insert post.') };
+}
+
+async function updatePostWithFallback(postId, payload) {
+  let currentPayload = { ...payload };
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const res = await supabase
+      .from('posts')
+      .update(currentPayload)
+      .eq('id', postId);
+
+    if (!res.error) return res;
+
+    console.error('Supabase posts update error:', res.error.message, res.error.details);
+
+    const missingColMatch = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+    if (missingColMatch && missingColMatch[1] && Object.prototype.hasOwnProperty.call(currentPayload, missingColMatch[1])) {
+      delete currentPayload[missingColMatch[1]];
+      continue;
+    }
+    return res;
+  }
+  return { error: new Error('Failed to update post.') };
 }
 
 async function syncPostPollOptions(postId, optionTexts) {

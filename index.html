@@ -396,8 +396,13 @@
         </div>
 
         <div class="form-group" id="create-body-group">
-          <label for="create-body">Details / Message</label>
-          <textarea id="create-body" rows="4" maxlength="2500" placeholder="Write clear instructions, deadlines, or announcement details..."></textarea>
+          <label for="create-body">Poster Instructions</label>
+          <textarea id="create-body" rows="4" maxlength="2500" placeholder="Write pointers (- item or 1. item) or paragraph instructions shown inside the white poster..."></textarea>
+        </div>
+
+        <div class="form-group" id="create-description-group">
+          <label for="create-description">Extra Caption / Remarks (Optional &mdash; shown outside below Like/Comment)</label>
+          <textarea id="create-description" rows="2" maxlength="1200" placeholder="Optional short remark shown outside the white poster..."></textarea>
         </div>
 
         <div class="form-group" id="create-drive-group">
@@ -437,9 +442,8 @@
             <div class="form-group" style="margin-top: 4px;">
               <label for="create-poll-confidentiality">Voter Visibility</label>
               <select id="create-poll-confidentiality">
-                <option value="authorities">Authorities (CR, ACR, BR can view voters)</option>
-                <option value="cr_only">CR Only (Only CR can view voters)</option>
-                <option value="anonymous">Anonymous (Voter names hidden)</option>
+                <option value="authorities">Authorities Only</option>
+                <option value="anonymous">Anonymous</option>
               </select>
             </div>
           </div>

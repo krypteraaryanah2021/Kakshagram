@@ -288,17 +288,12 @@ function syncTierControlsVisibility() {
   const unlocked3 = isLevel3Unlocked();
 
   if (tier2Btn) {
-    tier2Btn.classList.toggle('hidden', !eligible2 || unlocked2);
+    tier2Btn.classList.toggle('hidden', !eligible2);
+    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Authority Access';
   }
 
   if (tierPill) {
-    if (unlocked2) {
-      tierPill.textContent = unlocked3 ? 'Authority Level 3' : 'Authority Level 2';
-      tierPill.classList.toggle('tier-3', unlocked3);
-      tierPill.classList.remove('hidden');
-    } else {
-      tierPill.classList.add('hidden');
-    }
+    tierPill.classList.add('hidden');
   }
 
   if (chatTier3Btn) {
