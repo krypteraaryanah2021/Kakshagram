@@ -491,6 +491,19 @@ function renderAttendanceModalBody() {
   }
 }
 
+export async function refreshAttendanceData() {
+  if (!supabase || !appState.profile?.is_approved) return;
+  try {
+    await fetchAttendanceData();
+    const modal = document.getElementById('modal-attendance');
+    if (modal && !modal.classList.contains('hidden')) {
+      renderAttendanceModalBody();
+    }
+  } catch {
+    // Non-fatal background refresh
+  }
+}
+
 export async function openAttendancePortal() {
   if (!supabase || !appState.profile?.is_approved) return;
 

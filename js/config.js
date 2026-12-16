@@ -35,6 +35,7 @@ function createDefaultAppConfig() {
   return {
     id: null,
     active_semester: localSem,
+    semesters: [localSem],
     semesters_list: [localSem],
     custom_role_enabled: false,
     custom_role_user_id: null,
@@ -311,15 +312,33 @@ export function getActiveSemesterLabel() {
 export function setActiveSemesterLabel(label) {
   if (appState.appConfig) {
     appState.appConfig.active_semester = label;
-    const list = Array.isArray(appState.appConfig.semesters_list) ? appState.appConfig.semesters_list : [];
+    const list = Array.isArray(appState.appConfig.semesters)
+      ? appState.appConfig.semesters
+      : Array.isArray(appState.appConfig.semesters_list)
+      ? appState.appConfig.semesters_list
+      : [];
     if (label && !list.includes(label)) {
-      appState.appConfig.semesters_list = [label, ...list];
+      const next = [label, ...list];
+      appState.appConfig.semesters = next;
+      appState.appConfig.semesters_list = next;
     }
   }
   try {
     localStorage.setItem(ACTIVE_SEMESTER_STORAGE_KEY, label);
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function clearLocalSemesterOverlay() {
+  try {
+    const prev = readLocalAppConfigOverlay();
+    delete prev.active_semester;
+    delete prev.semesters;
+    delete prev.semesters_list;
+    localStorage.setItem(APP_CONFIG_FALLBACK_KEY, JSON.stringify(prev));
+  } catch {
+    // Ignore
   }
 }
 
@@ -338,7 +357,11 @@ export function isViewingReadOnlySemester() {
 
 export function getAvailableSemesters() {
   const active = getActiveSemesterLabel();
-  const raw = Array.isArray(appState.appConfig?.semesters_list) ? appState.appConfig.semesters_list : [];
+  const raw = Array.isArray(appState.appConfig?.semesters) && appState.appConfig.semesters.length
+    ? appState.appConfig.semesters
+    : Array.isArray(appState.appConfig?.semesters_list)
+    ? appState.appConfig.semesters_list
+    : [];
   const merged = Array.from(new Set([active, ...raw].filter(Boolean)));
   return merged;
 }
@@ -555,7 +578,14 @@ export async function loadAppConfigCache(forceRefresh = false) {
         const k = r.key;
         const v = r.value;
         if (k === 'active_semester' && v) config.active_semester = String(v);
-        if (k === 'semesters_list') config.semesters_list = parseJsonConfigVal(v, config.semesters_list);
+        if (k === 'semesters') {
+          config.semesters = parseJsonConfigVal(v, config.semesters);
+          config.semesters_list = config.semesters;
+        }
+        if (k === 'semesters_list') {
+          config.semesters_list = parseJsonConfigVal(v, config.semesters_list);
+          if (!config.semesters?.length || config.semesters.length === 1) config.semesters = config.semesters_list;
+        }
         if (k === 'custom_role_enabled') config.custom_role_enabled = parseBoolConfigVal(v, false);
         if (k === 'custom_role_user_id') config.custom_role_user_id = v || null;
         if (k === 'custom_role_short_code') config.custom_role_short_code = v || 'REP';
@@ -575,7 +605,14 @@ export async function loadAppConfigCache(forceRefresh = false) {
       const row = rows[0];
       config.id = row.id ?? 1;
       if (row.active_semester) config.active_semester = row.active_semester;
-      if (row.semesters_list !== undefined) config.semesters_list = parseJsonConfigVal(row.semesters_list, config.semesters_list);
+      if (row.semesters !== undefined) {
+        config.semesters = parseJsonConfigVal(row.semesters, config.semesters);
+        config.semesters_list = config.semesters;
+      }
+      if (row.semesters_list !== undefined) {
+        config.semesters_list = parseJsonConfigVal(row.semesters_list, config.semesters_list);
+        if (row.semesters === undefined) config.semesters = config.semesters_list;
+      }
       if (row.custom_role_enabled !== undefined) config.custom_role_enabled = parseBoolConfigVal(row.custom_role_enabled, false);
       if (row.custom_role_user_id !== undefined) config.custom_role_user_id = row.custom_role_user_id || null;
       if (row.custom_role_short_code) config.custom_role_short_code = row.custom_role_short_code;

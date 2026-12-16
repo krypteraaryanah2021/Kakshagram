@@ -1,6 +1,7 @@
 import {
   appState,
   canWriteToBatch,
+  clearLocalSemesterOverlay,
   closeModal,
   DEFAULT_SEARCH_FILTER_LEVELS,
   escapeHtml,
@@ -28,6 +29,7 @@ import {
 } from './config.js';
 import { loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
 import { loadInboxTab, loadTimetable } from './inbox.js';
+import { refreshAttendanceData } from './attendance.js';
 
 let adminTabMode = 'pending'; // 'pending' | 'directory' | 'trackers'
 let adminBatchFilter = 'ALL';
@@ -1159,24 +1161,248 @@ function renderCustomRoleCard() {
 
 function renderAdminSemesterPanel() {
   const activeEl = document.getElementById('active-semester-label');
-  const selectEl = document.getElementById('admin-global-semester-select');
+  const listEl = document.getElementById('admin-semesters-list');
   const pollVisEl = document.getElementById('admin-global-poll-visibility');
 
   const active = getActiveSemesterLabel();
   const sems = getAvailableSemesters();
 
   if (activeEl) activeEl.textContent = active;
-  if (selectEl) {
-    selectEl.innerHTML = sems
-      .map((s) => `<option value="${escapeHtml(s)}" ${s === active ? 'selected' : ''}>${escapeHtml(s)}</option>`)
+  if (listEl) {
+    const canDelete = sems.length > 1;
+    listEl.innerHTML = sems
+      .map((sem) => {
+        const isCurrent = sem === active;
+        return `
+          <div class="result-link-card">
+            <div class="result-link-main">
+              <div class="post-author-line">
+                <span class="result-link-title">${escapeHtml(sem)}</span>
+                ${isCurrent ? `<span class="pill-badge pill-cat-Feedback">Active</span>` : ''}
+              </div>
+            </div>
+            <div class="result-link-actions">
+              ${
+                !isCurrent
+                  ? `<button type="button" class="btn btn-primary btn-xs" data-sem-set-active="${escapeHtml(sem)}">Set Active</button>`
+                  : ''
+              }
+              <button type="button" class="btn btn-secondary btn-xs" data-sem-rename="${escapeHtml(sem)}" title="Rename Semester" aria-label="Rename ${escapeHtml(sem)}">Edit</button>
+              <button type="button" class="btn btn-danger btn-xs" data-sem-delete="${escapeHtml(sem)}" ${canDelete ? '' : 'disabled title="Cannot delete the last remaining semester"'} aria-label="Delete ${escapeHtml(sem)}">Trash</button>
+            </div>
+          </div>
+        `;
+      })
       .join('');
+
+    listEl.querySelectorAll('[data-sem-set-active]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const target = btn.dataset.semSetActive;
+        if (!target || !isLevel3Unlocked()) return;
+        setLoading(true);
+        try {
+          await switchGlobalActiveSemester(target);
+          showToast(`Global active semester switched to ${target}.`, 'success');
+        } catch (err) {
+          showToast(err.message || 'Could not switch global semester.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+
+    listEl.querySelectorAll('[data-sem-rename]').forEach((btn) => {
+      btn.addEventListener('click', () => openSemesterRenameModal(btn.dataset.semRename));
+    });
+
+    listEl.querySelectorAll('[data-sem-delete]').forEach((btn) => {
+      btn.addEventListener('click', () => openSemesterDeleteModal(btn.dataset.semDelete));
+    });
   }
+
   if (pollVisEl) {
     pollVisEl.value = appState.appConfig?.poll_visibility_mode || 'authorities';
   }
   const attLockToggle = document.getElementById('admin-attendance-lock-toggle');
   if (attLockToggle) {
     attLockToggle.checked = Boolean(appState.appConfig?.attendance_locked_by_cr);
+  }
+}
+
+function openSemesterRenameModal(semName) {
+  if (!isLevel3Unlocked() || !semName) return;
+  const oldInp = document.getElementById('sem-rename-old');
+  const newInp = document.getElementById('sem-rename-new');
+  const passInp = document.getElementById('sem-rename-password');
+  const errEl = document.getElementById('sem-rename-error');
+
+  if (oldInp) oldInp.value = semName;
+  if (newInp) newInp.value = semName;
+  if (passInp) passInp.value = '';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  openModal('modal-semester-rename');
+  setTimeout(() => newInp?.focus(), 60);
+}
+
+function openSemesterDeleteModal(semName) {
+  if (!isLevel3Unlocked() || !semName) return;
+  if (getAvailableSemesters().length <= 1) {
+    showToast('Cannot delete the last remaining semester.', 'error');
+    return;
+  }
+  const nameInp = document.getElementById('sem-delete-name');
+  const labelEl = document.getElementById('sem-delete-target-label');
+  const passInp = document.getElementById('sem-delete-password');
+  const errEl = document.getElementById('sem-delete-error');
+
+  if (nameInp) nameInp.value = semName;
+  if (labelEl) labelEl.textContent = `Target: ${semName}`;
+  if (passInp) passInp.value = '';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  openModal('modal-semester-delete');
+  setTimeout(() => passInp?.focus(), 60);
+}
+
+async function handleSemesterRenameSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !isLevel3Unlocked()) return;
+
+  const oldName = document.getElementById('sem-rename-old')?.value.trim() || '';
+  const newName = document.getElementById('sem-rename-new')?.value.trim() || '';
+  const password = document.getElementById('sem-rename-password')?.value || '';
+  const errEl = document.getElementById('sem-rename-error');
+
+  const showRenameError = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    } else {
+      showToast(msg, 'error');
+    }
+  };
+
+  if (!oldName || !newName) {
+    showRenameError('Semester name cannot be empty.');
+    return;
+  }
+  if (oldName === newName) {
+    showRenameError('Enter a different new semester name.');
+    return;
+  }
+
+  errEl?.classList.add('hidden');
+  setLoading(true);
+  try {
+    const { data, error } = await supabase.rpc('rename_semester_secure', {
+      p_old_name: oldName,
+      p_new_name: newName,
+      p_password: password
+    });
+    if (error) throw error;
+    if (data && typeof data === 'object' && data.error) {
+      throw new Error(data.error);
+    }
+    if (data === false) {
+      throw new Error('Incorrect Authority Level 3 password or rename failed.');
+    }
+
+    clearLocalSemesterOverlay();
+    if (getActiveSemesterLabel() === oldName) {
+      setActiveSemesterLabel(newName);
+    }
+    if (appState.viewingSemester === oldName) {
+      appState.viewingSemester = newName;
+    }
+
+    await loadAppConfigCache(true);
+    closeModal('modal-semester-rename');
+    renderAdminSemesterPanel();
+    await Promise.all([
+      loadHomeFeed(),
+      loadReelsFeed(),
+      loadInboxTab(),
+      loadSearchCatalog(),
+      refreshAttendanceData()
+    ]);
+    showToast(`Renamed "${oldName}" to "${newName}".`, 'success');
+  } catch (err) {
+    showRenameError(err.message || 'Could not rename semester.');
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function handleSemesterDeleteSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !isLevel3Unlocked()) return;
+
+  const semName = document.getElementById('sem-delete-name')?.value.trim() || '';
+  const password = document.getElementById('sem-delete-password')?.value || '';
+  const errEl = document.getElementById('sem-delete-error');
+
+  const showDeleteError = (msg) => {
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    } else {
+      showToast(msg, 'error');
+    }
+  };
+
+  if (!semName) return;
+  if (getAvailableSemesters().length <= 1) {
+    showDeleteError('Cannot delete the last remaining semester.');
+    return;
+  }
+
+  errEl?.classList.add('hidden');
+  setLoading(true);
+  try {
+    const { data, error } = await supabase.rpc('delete_semester_secure', {
+      p_semester_name: semName,
+      p_password: password
+    });
+    if (error) throw error;
+    if (data && typeof data === 'object' && data.error) {
+      throw new Error(data.error);
+    }
+    if (data === false) {
+      throw new Error('Incorrect Authority Level 3 password or deletion denied.');
+    }
+
+    clearLocalSemesterOverlay();
+    appState.viewingSemester = null;
+    await loadAppConfigCache(true);
+
+    const returnedActive =
+      (data && typeof data === 'object' && (data.active_semester || data.new_active_semester)) ||
+      (typeof data === 'string' && data) ||
+      appState.appConfig?.active_semester ||
+      getAvailableSemesters()[0];
+    if (returnedActive) {
+      setActiveSemesterLabel(returnedActive);
+    }
+
+    closeModal('modal-semester-delete');
+    renderAdminSemesterPanel();
+    await Promise.all([
+      loadHomeFeed(),
+      loadReelsFeed(),
+      loadInboxTab(),
+      loadSearchCatalog(),
+      refreshAttendanceData()
+    ]);
+    showToast(`Semester "${semName}" permanently deleted.`, 'success');
+  } catch (err) {
+    showDeleteError(err.message || 'Could not delete semester.');
+  } finally {
+    setLoading(false);
   }
 }
 
@@ -1788,11 +2014,11 @@ async function switchGlobalActiveSemester(nextLabel) {
   if (!clean) return;
   const list = getAvailableSemesters();
   const nextList = Array.from(new Set([clean, ...list]));
-  await saveAppConfigFields({ active_semester: clean, semesters_list: nextList });
+  await saveAppConfigFields({ active_semester: clean, semesters: nextList, semesters_list: nextList });
   setActiveSemesterLabel(clean);
   appState.viewingSemester = null;
   renderAdminSemesterPanel();
-  await Promise.all([loadHomeFeed(), loadReelsFeed(), loadInboxTab(), loadSearchCatalog()]);
+  await Promise.all([loadHomeFeed(), loadReelsFeed(), loadInboxTab(), loadSearchCatalog(), refreshAttendanceData()]);
 }
 
 function suggestNextSemesterLabel(current) {
@@ -2019,20 +2245,8 @@ export function initAdminModule() {
     }
   });
 
-  document.getElementById('btn-switch-global-semester')?.addEventListener('click', async () => {
-    if (!isLevel3Unlocked()) return;
-    const chosen = document.getElementById('admin-global-semester-select')?.value;
-    if (!chosen) return;
-    setLoading(true);
-    try {
-      await switchGlobalActiveSemester(chosen);
-      showToast(`Global active semester switched to ${chosen}.`, 'success');
-    } catch (err) {
-      showToast(err.message || 'Could not switch global semester.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  });
+  document.getElementById('form-semester-rename')?.addEventListener('submit', handleSemesterRenameSubmit);
+  document.getElementById('form-semester-delete')?.addEventListener('submit', handleSemesterDeleteSubmit);
 
   document.getElementById('btn-create-semester')?.addEventListener('click', async () => {
     if (!isLevel3Unlocked()) return;

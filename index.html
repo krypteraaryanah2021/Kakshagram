@@ -588,13 +588,10 @@
             <button id="btn-archive-semester" type="button" class="btn btn-danger btn-xs">Bulk Archive Old</button>
           </div>
           <div class="form-row" style="margin-top: 8px;">
-            <select id="admin-global-semester-select" class="role-select"></select>
-            <button id="btn-switch-global-semester" type="button" class="btn btn-primary btn-xs">Set Active</button>
-          </div>
-          <div class="form-row" style="margin-top: 8px;">
             <input id="admin-new-semester-input" type="text" placeholder="New semester (e.g. TY-Sem5)" maxlength="30" />
             <button id="btn-create-semester" type="button" class="btn btn-secondary btn-xs">+ Create &amp; Switch</button>
           </div>
+          <div id="admin-semesters-list" class="admin-list" style="margin-top: 10px;"></div>
           <p class="post-subline" style="margin-top: 6px;">Bulk Archive marks old posts, reels &amp; trackers as archived without deleting them.</p>
         </div>
 
@@ -1212,6 +1209,63 @@
           <input id="ob-extra-emergency" type="tel" required minlength="10" maxlength="20" placeholder="Parent / Guardian phone number" />
         </div>
         <button type="submit" class="btn btn-primary btn-full">Save &amp; Continue</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Authority Level 3: Rename Semester Modal -->
+  <div id="modal-semester-rename" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sem-rename-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="sem-rename-title">Rename Semester</h3>
+          <p class="muted-text">Updates semester label across config, posts, reels &amp; attendance.</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-semester-rename" aria-label="Close">&times;</button>
+      </div>
+      <div id="sem-rename-error" class="alert-banner hidden" role="alert"></div>
+      <form id="form-semester-rename" class="stack-form">
+        <input type="hidden" id="sem-rename-old" value="" />
+        <div class="form-group">
+          <label for="sem-rename-new">New Semester Name</label>
+          <input id="sem-rename-new" type="text" required minlength="2" maxlength="30" placeholder="e.g. SY-Sem4" />
+        </div>
+        <div class="form-group">
+          <label for="sem-rename-password">Authority Level 3 Password</label>
+          <input id="sem-rename-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-semester-rename">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Rename Semester</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Authority Level 3: High-Risk Whole-Semester Delete Modal -->
+  <div id="modal-semester-delete" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sem-delete-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="sem-delete-title" style="color: #f87171;">Delete Entire Semester</h3>
+          <p id="sem-delete-target-label" class="muted-text"></p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-semester-delete" aria-label="Close">&times;</button>
+      </div>
+      <div class="alert-banner" role="alert" style="margin-bottom: 12px;">
+        <strong>Permanent Action:</strong> Deleting this semester will permanently erase all posts, archived materials, reels, and attendance logs in this semester.
+      </div>
+      <div id="sem-delete-error" class="alert-banner hidden" role="alert"></div>
+      <form id="form-semester-delete" class="stack-form">
+        <input type="hidden" id="sem-delete-name" value="" />
+        <div class="form-group">
+          <label for="sem-delete-password">Authority Level 3 Password</label>
+          <input id="sem-delete-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-semester-delete">Cancel</button>
+          <button type="submit" class="btn btn-danger btn-sm">Permanently Delete</button>
+        </div>
       </form>
     </div>
   </div>
