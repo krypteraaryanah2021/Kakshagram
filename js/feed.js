@@ -4,6 +4,7 @@ import {
   closeModal,
   DEFAULT_SEARCH_FILTER_LEVELS,
   escapeHtml,
+  extractYouTubeId,
   formatCompactTimeAgo,
   formatCountdown,
   formatLongTimeAgo,
@@ -13,6 +14,7 @@ import {
   getAuthorDisplayIdentity,
   getCtaPlatformInfo,
   getInitials,
+  getShortRollNo,
   getViewingSemesterLabel,
   hasAuthorityFlag,
   isActiveAuthorityProfile,
@@ -45,6 +47,7 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 let cachedStories = [];
 let cachedPosts = [];
 let cachedArchivedPosts = [];
+let lastSavedPosts = [];
 let cachedReels = [];
 let cachedBatchTimetable = [];
 let cachedInstants = [];
@@ -833,8 +836,10 @@ function renderViewerSlide() {
   const editBtn = document.getElementById('btn-story-edit');
   const deleteBtn = document.getElementById('btn-story-delete');
   const bottomBarEl = document.getElementById('story-bottom-bar');
+  const mandalaFrameEl = document.getElementById('story-mandala-frame');
 
   if (slide.isInstant) {
+    mandalaFrameEl?.classList.add('hidden');
     editBtn?.classList.add('hidden');
     deleteBtn?.classList.add('hidden');
     bottomBarEl?.classList.add('hidden');
@@ -909,7 +914,8 @@ function renderViewerSlide() {
       }
     }
   } else {
-    // User-posted Announcement Story (CR / ACR / BR / Custom L2)
+    // User-posted Announcement Story (CR / ACR / BR / Custom Amātya)
+    mandalaFrameEl?.classList.remove('hidden');
     const identity = getAuthorDisplayIdentity(slide.profiles, appState.appConfig);
     const authorName = identity.displayName;
     const isVerified = identity.isVerified;
@@ -1602,17 +1608,87 @@ async function sharePostToWhatsApp(post) {
   }
 }
 
+async function openLikesModal(postId) {
+  if (!supabase) return;
+  const allKnown = [...cachedPosts, ...cachedArchivedPosts, ...lastSavedPosts];
+  const post = allKnown.find((p) => String(p.id) === String(postId));
+
+  const titleEl = document.getElementById('voters-modal-title');
+  const summaryEl = document.getElementById('voters-modal-summary');
+  const bodyEl = document.getElementById('voters-modal-body');
+
+  if (titleEl) titleEl.textContent = post?.title ? `Likes · ${post.title}` : 'Likes';
+  if (summaryEl) summaryEl.textContent = 'Loading likes...';
+  if (bodyEl) bodyEl.innerHTML = '';
+  openModal('modal-voters');
+
+  setLoading(true);
+  try {
+    const [likesRes, profilesMap] = await Promise.all([
+      supabase.from('post_likes').select('*').eq('post_id', postId).order('created_at', { ascending: false }),
+      loadProfilesCache(true)
+    ]);
+    if (likesRes.error) throw likesRes.error;
+
+    const likes = likesRes.data || [];
+    cachedLikesByPost.set(postId, likes);
+    if (summaryEl) {
+      summaryEl.textContent = `${likes.length} ${likes.length === 1 ? 'Sabhya liked' : 'Sabhyas liked'}`;
+    }
+
+    if (!bodyEl) return;
+    if (!likes.length) {
+      bodyEl.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">No likes yet</div>
+          <p>Tap the heart icon on the post to be the first.</p>
+        </div>
+      `;
+      return;
+    }
+
+    bodyEl.innerHTML = likes
+      .map((l) => {
+        const u = profilesMap[l.user_id];
+        const name = u?.full_name || 'Student';
+        const avatar = sanitizeAvatarUrl(u?.avatar_url);
+        const shortRoll = getShortRollNo(u?.roll_no);
+        const batch = u?.batch || appState.batchesById[u?.batch_id] || '';
+        return `
+          <div class="likes-row-item">
+            <div class="likes-row-left">
+              <div class="avatar-circle" style="width:32px;height:32px;font-size:12px;">
+                ${avatar ? `<img src="${escapeHtml(avatar)}" alt="${escapeHtml(name)}" referrerpolicy="no-referrer" />` : escapeHtml(getInitials(name))}
+              </div>
+              <div style="min-width:0;">
+                <div class="author-name" style="font-size:13px;">${escapeHtml(name)}</div>
+                <div class="post-subline">Roll ${escapeHtml(shortRoll)}${batch ? ` · ${escapeHtml(batch)}` : ''}</div>
+              </div>
+            </div>
+            <span class="pill-badge pill-batch">${escapeHtml(shortRoll)}</span>
+          </div>
+        `;
+      })
+      .join('');
+  } catch (err) {
+    showToast(err.message || 'Could not load likes.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
 async function openAcknowledgementsModal(postId) {
   if (!supabase || !isLevel2Unlocked()) return;
-  const post = cachedPosts.find((p) => p.id === postId);
+  const allKnown = [...cachedPosts, ...cachedArchivedPosts, ...lastSavedPosts];
+  const post = allKnown.find((p) => String(p.id) === String(postId));
   if (!post) return;
 
   const titleEl = document.getElementById('voters-modal-title');
   const summaryEl = document.getElementById('voters-modal-summary');
   const bodyEl = document.getElementById('voters-modal-body');
 
-  if (titleEl) titleEl.textContent = `${post.title} — Seen / Got It`;
-  if (summaryEl) summaryEl.textContent = 'Loading acknowledgement status...';
+  if (titleEl) titleEl.textContent = `${post.title || 'Notice'} — Acknowledge`;
+  if (summaryEl) summaryEl.textContent = 'Loading acknowledgement tracker...';
   if (bodyEl) bodyEl.innerHTML = '';
   openModal('modal-voters');
 
@@ -1631,11 +1707,10 @@ async function openAcknowledgementsModal(postId) {
     const targetStudents = Object.values(profilesMap)
       .filter((p) => p.is_approved && (postBatchCode === 'ALL' || p.batch_id === post.batch_id))
       .sort((a, b) => {
-        const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
-          numeric: true,
-          sensitivity: 'base'
-        });
-        return cmp !== 0 ? cmp : String(a.full_name || '').localeCompare(String(b.full_name || ''));
+        const na = Number(getShortRollNo(a.roll_no));
+        const nb = Number(getShortRollNo(b.roll_no));
+        if (!Number.isNaN(na) && !Number.isNaN(nb) && na !== nb) return na - nb;
+        return String(a.full_name || '').localeCompare(String(b.full_name || ''));
       });
 
     const ackUserIds = new Set(acks.map((a) => a.user_id));
@@ -1643,38 +1718,68 @@ async function openAcknowledgementsModal(postId) {
     const notSeenList = targetStudents.filter((s) => !ackUserIds.has(s.id));
 
     if (summaryEl) {
-      summaryEl.textContent = `${seenList.length} seen · ${notSeenList.length} pending (${postBatchCode})`;
+      summaryEl.textContent = `${seenList.length} Acknowledged · ${notSeenList.length} Pending (${postBatchCode})`;
     }
 
-    const renderGroup = (title, pillClass, rows, emptyMsg) => `
-      <div class="voters-group-card">
-        <div class="voters-group-title">
-          <span>${escapeHtml(title)}</span>
-          <span class="pill-badge ${pillClass}">${rows.length}</span>
+    if (!bodyEl) return;
+
+    let activeAckTab = 'ack_yes';
+    const renderAckTabs = () => {
+      const activeRows = activeAckTab === 'ack_yes' ? seenList : notSeenList;
+      bodyEl.innerHTML = `
+        <div class="segmented-control" id="ack-modal-tabs" style="margin-bottom: 8px;">
+          <button type="button" class="seg-btn ${activeAckTab === 'ack_yes' ? 'active' : ''}" data-ack-tab="ack_yes">Acknowledged (${seenList.length})</button>
+          <button type="button" class="seg-btn ${activeAckTab === 'ack_no' ? 'active' : ''}" data-ack-tab="ack_no">Not Acknowledged (${notSeenList.length})</button>
         </div>
         ${
-          rows.length
-            ? rows
-                .map((s) => {
-                  const batch = s.batch || appState.batchesById[s.batch_id] || '—';
-                  return `
-                    <div class="voters-row">
-                      <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
-                      <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
-                    </div>
-                  `;
-                })
-                .join('')
-            : `<div class="muted-text">${escapeHtml(emptyMsg)}</div>`
+          activeAckTab === 'ack_no' && notSeenList.length
+            ? `<button type="button" id="btn-copy-pending-ack-rolls" class="btn btn-secondary btn-xs" style="margin-bottom: 8px; width: 100%;">Copy Pending Roll Nos (${notSeenList.length})</button>`
+            : ''
         }
-      </div>
-    `;
+        <div class="voters-group-card">
+          ${
+            activeRows.length
+              ? activeRows
+                  .map((s) => {
+                    const shortRoll = getShortRollNo(s.roll_no);
+                    const batch = s.batch || appState.batchesById[s.batch_id] || '—';
+                    return `
+                      <div class="voters-row">
+                        <span><strong>${escapeHtml(shortRoll)}</strong> · ${escapeHtml(s.full_name)}</span>
+                        <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
+                      </div>
+                    `;
+                  })
+                  .join('')
+              : `<div class="muted-text" style="font-size:12.5px;">${
+                  activeAckTab === 'ack_no'
+                    ? `All students in ${escapeHtml(postBatchCode)} have acknowledged!`
+                    : 'No acknowledgements yet.'
+                }</div>`
+          }
+        </div>
+      `;
 
-    if (bodyEl) {
-      bodyEl.innerHTML =
-        renderGroup('Not Acknowledged Yet', 'pill-deadline', notSeenList, `All students in ${postBatchCode} have acknowledged!`) +
-        renderGroup('Seen / Got It', 'pill-subject', seenList, 'No acknowledgements yet.');
-    }
+      bodyEl.querySelectorAll('#ack-modal-tabs [data-ack-tab]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeAckTab = btn.dataset.ackTab;
+          renderAckTabs();
+        });
+      });
+
+      document.getElementById('btn-copy-pending-ack-rolls')?.addEventListener('click', async () => {
+        const text = `Pending Acknowledgements (${post.title || 'Notice'} - ${postBatchCode}):\n` +
+          notSeenList.map((s) => `${getShortRollNo(s.roll_no)} - ${s.full_name}`).join('\n');
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('Copied pending roll numbers!', 'success');
+        } catch {
+          showToast('Could not copy automatically.', 'error');
+        }
+      });
+    };
+
+    renderAckTabs();
   } catch (err) {
     showToast(err.message || 'Failed to load acknowledgements.', 'error');
   } finally {
@@ -1974,6 +2079,7 @@ export async function loadSavedPostsInto(containerEl) {
 
     const postsById = new Map((postsData || []).map((p) => [p.id, p]));
     const savedPosts = orderedPostIds.map((id) => postsById.get(id)).filter(Boolean);
+    lastSavedPosts = savedPosts;
 
     if (!savedPosts.length) {
       containerEl.innerHTML = `
@@ -2108,7 +2214,7 @@ function renderPostCardHtml(post) {
                   : `<svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>`
               }
             </button>
-            <span class="ig-count-btn">${likes.length}</span>
+            <button type="button" class="ig-count-btn btn-link-subtle" data-view-likes="${post.id}" title="View likes">${likes.length}</button>
           </div>
 
           <div class="ig-action-group">
@@ -2172,7 +2278,7 @@ function renderPostCardHtml(post) {
         ${
           editable
             ? `<div class="post-actions-row">
-                <button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}">Edit</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}" data-id="${post.id}">Edit</button>
                 <button type="button" class="btn btn-danger btn-xs" data-delete-post="${post.id}">Delete</button>
               </div>`
             : ''
@@ -2186,6 +2292,12 @@ function bindPostCardActions(containerEl, postsSource) {
   containerEl.querySelectorAll('[data-like-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
       togglePostLike(parsePostIdAttr(btn.dataset.likePost));
+    });
+  });
+
+  containerEl.querySelectorAll('[data-view-likes]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      openLikesModal(parsePostIdAttr(btn.dataset.viewLikes));
     });
   });
 
@@ -2229,16 +2341,6 @@ function bindPostCardActions(containerEl, postsSource) {
   containerEl.querySelectorAll('[data-view-voters]').forEach((btn) => {
     btn.addEventListener('click', () => {
       openPollVotersModal(parsePostIdAttr(btn.dataset.viewVoters));
-    });
-  });
-
-  containerEl.querySelectorAll('[data-edit-post]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const target = postsSource.find((p) => String(p.id) === String(btn.dataset.editPost));
-      if (target) {
-        target._pollOptions = cachedPollOptionsByPost.get(target.id) || [];
-        openCreateModal('post', target);
-      }
     });
   });
 
@@ -2583,8 +2685,12 @@ export async function loadReelsFeed() {
         const posterUrl = resolvePosterImageUrl(reel.image_url);
         const posterFallback = resolvePosterFallbackUrl(reel.image_url);
         const ctaLinks = Array.isArray(reel.cta_links) ? reel.cta_links : [];
+        const resolvedYtId = extractYouTubeId(
+          reel.youtube_url || (reel.youtube_id && reel.youtube_id !== 'AD' ? reel.youtube_id : '')
+        );
+        const renderPosterCard = Boolean(posterUrl && (!resolvedYtId || isAd));
 
-        const mediaHtml = isAd
+        const mediaHtml = renderPosterCard
           ? `<img
               class="reel-ad-poster"
               src="${escapeHtml(posterUrl)}"
@@ -2595,7 +2701,7 @@ export async function loadReelsFeed() {
             />`
           : `<iframe
               class="reel-frame"
-              src="https://www.youtube.com/embed/${escapeHtml(reel.youtube_id)}?rel=0&playsinline=1"
+              src="https://www.youtube.com/embed/${escapeHtml(resolvedYtId || reel.youtube_id)}?rel=0&playsinline=1"
               title="${escapeHtml(reel.title)}"
               loading="lazy"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
@@ -2603,13 +2709,13 @@ export async function loadReelsFeed() {
             ></iframe>`;
 
         const ctasHtml =
-          isAd && ctaLinks.length
+          ctaLinks.length
             ? `<div class="reel-cta-stack">
                 ${ctaLinks
                   .map((c) => {
                     const safe = sanitizeExternalUrl(c.url);
                     if (!safe) return '';
-                    const { cssClass } = getCtaPlatformInfo(safe);
+                    const { cssClass } = getCtaPlatformInfo(safe, c.color);
                     return `<a class="reel-cta-pill ${cssClass}" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.label || 'Open')} &rsaquo;</a>`;
                   })
                   .join('')}
@@ -2887,8 +2993,8 @@ function renderSearchResults() {
   if (!filtered.length) {
     gridEl.innerHTML = `
       <div class="empty-state" style="grid-column: 1 / -1;">
-        <div class="empty-state-title">No archived or expired posts</div>
-        <p>Expired deadlines and archived semester notices will appear here in a 12-tile Explore grid.</p>
+        <div class="empty-state-title">No expired deadline posts</div>
+        <p>Deadline-related posts whose deadline has passed will appear here.</p>
       </div>
     `;
     pagerEl?.classList.add('hidden');
@@ -2973,10 +3079,10 @@ export async function loadSearchCatalog() {
 
     if (error) throw error;
     const nowMs = Date.now();
-    const archiveOrExpired = (data || []).filter(
-      (p) => Boolean(p.is_archived) || (p.deadline_at && new Date(p.deadline_at).getTime() <= nowMs)
+    const expiredDeadlines = (data || []).filter(
+      (p) => Boolean(p.deadline_at) && new Date(p.deadline_at).getTime() <= nowMs
     );
-    cachedArchivedPosts = await attachProfiles(archiveOrExpired);
+    cachedArchivedPosts = await attachProfiles(expiredDeadlines);
     renderSearchFilterLevels();
     renderSearchResults();
   } catch (err) {
@@ -3051,6 +3157,19 @@ export function initFeedModule() {
       showToast(err.message || 'Could not delete story.', 'error');
     } finally {
       setLoading(false);
+    }
+  });
+
+  document.addEventListener('click', (event) => {
+    const editBtn = event.target.closest('[data-edit-post]');
+    if (!editBtn) return;
+    const targetId = editBtn.dataset.id || editBtn.dataset.editPost;
+    const target = [...cachedPosts, ...cachedArchivedPosts, ...lastSavedPosts].find(
+      (p) => String(p.id) === String(targetId)
+    );
+    if (target) {
+      target._pollOptions = cachedPollOptionsByPost.get(target.id) || [];
+      openCreateModal('post', target);
     }
   });
 

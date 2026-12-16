@@ -1,4 +1,7 @@
-const CACHE_NAME = 'kakshagram-v27';
+const CACHE_NAME = 'kakshagram-v29';
+
+const SHARE_DB_NAME = 'kakshagram-share-db';
+const SHARE_STORE_NAME = 'pending_shares';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -11,8 +14,74 @@ const APP_SHELL_ASSETS = [
   './js/inbox.js',
   './js/admin.js',
   './js/attendance.js',
+  './js/share.js',
   './assets/icon-512.png'
 ];
+
+function openShareDb() {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(SHARE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(SHARE_STORE_NAME)) {
+        db.createObjectStore(SHARE_STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function savePendingSharePayload(payload) {
+  const db = await openShareDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(SHARE_STORE_NAME, 'readwrite');
+    tx.objectStore(SHARE_STORE_NAME).put(payload);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+async function handleShareTargetPost(request) {
+  try {
+    const formData = await request.formData();
+    const title = String(formData.get('title') || '').trim();
+    const text = String(formData.get('text') || '').trim();
+    const sharedUrl = String(formData.get('url') || '').trim();
+    const rawFiles = formData.getAll('shared_files');
+
+    const serializedFiles = [];
+    for (const entry of rawFiles) {
+      if (entry && typeof entry === 'object' && typeof entry.size === 'number' && entry.size > 0) {
+        serializedFiles.push({
+          name: entry.name || 'shared-document',
+          type: entry.type || '',
+          lastModified: entry.lastModified || Date.now(),
+          file: entry
+        });
+      }
+    }
+
+    await savePendingSharePayload({
+      id: 'latest',
+      title,
+      text,
+      url: sharedUrl,
+      files: serializedFiles,
+      receivedAt: Date.now()
+    });
+
+    return Response.redirect('./?receiving-file-share=1', 303);
+  } catch {
+    return Response.redirect('./?receiving-file-share=1&share-error=1', 303);
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -38,9 +107,18 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') return;
-
   const url = new URL(request.url);
+
+  if (
+    request.method === 'POST' &&
+    url.origin === self.location.origin &&
+    url.searchParams.has('share-target')
+  ) {
+    event.respondWith(handleShareTargetPost(request));
+    return;
+  }
+
+  if (request.method !== 'GET') return;
 
   // Never intercept Supabase, Google Apps Script, YouTube, or external CDN API calls
   if (url.origin !== self.location.origin) {

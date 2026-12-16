@@ -49,6 +49,7 @@ function createDefaultAppConfig() {
     semester_plan_url: '',
     semester_documents: {},
     format_links: [],
+    study_notes_links: [],
     test_result_links: [],
     search_filter_levels: DEFAULT_SEARCH_FILTER_LEVELS.map((l) => ({ ...l, options: [...l.options] })),
     live_lecture_updates: [],
@@ -503,7 +504,15 @@ export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.app
   };
 }
 
-export function getCtaPlatformInfo(rawUrl) {
+export function getCtaPlatformInfo(rawUrl, preferredColor = '') {
+  const explicit = String(preferredColor || '').trim().toLowerCase();
+  if (explicit === 'saffron') return { platform: 'Saffron', cssClass: 'cta-btn-saffron' };
+  if (explicit === 'whatsapp') return { platform: 'WhatsApp', cssClass: 'cta-btn-whatsapp' };
+  if (explicit === 'instagram') return { platform: 'Instagram', cssClass: 'cta-btn-instagram' };
+  if (explicit === 'linkedin') return { platform: 'LinkedIn', cssClass: 'cta-btn-linkedin' };
+  if (explicit === 'facebook') return { platform: 'Facebook', cssClass: 'cta-btn-facebook' };
+  if (explicit === 'kakshagram') return { platform: 'Kakshagram', cssClass: 'cta-btn-kakshagram' };
+
   const lower = String(rawUrl || '').toLowerCase();
   if (lower.includes('chat.whatsapp.com') || lower.includes('wa.me') || lower.includes('whatsapp.com')) {
     return { platform: 'WhatsApp', cssClass: 'cta-btn-whatsapp' };
@@ -599,6 +608,7 @@ export async function loadAppConfigCache(forceRefresh = false) {
         if (k === 'semester_plan_url') config.semester_plan_url = v || '';
         if (k === 'semester_documents') config.semester_documents = parseJsonConfigVal(v, {});
         if (k === 'format_links') config.format_links = parseJsonConfigVal(v, []);
+        if (k === 'study_notes_links') config.study_notes_links = parseJsonConfigVal(v, []);
         if (k === 'test_result_links') config.test_result_links = parseJsonConfigVal(v, []);
         if (k === 'search_filter_levels') config.search_filter_levels = parseJsonConfigVal(v, config.search_filter_levels);
         if (k === 'live_lecture_updates') config.live_lecture_updates = parseJsonConfigVal(v, []);
@@ -631,6 +641,7 @@ export async function loadAppConfigCache(forceRefresh = false) {
       if (row.semester_plan_url !== undefined) config.semester_plan_url = row.semester_plan_url || '';
       if (row.semester_documents !== undefined) config.semester_documents = parseJsonConfigVal(row.semester_documents, {});
       if (row.format_links !== undefined) config.format_links = parseJsonConfigVal(row.format_links, []);
+      if (row.study_notes_links !== undefined) config.study_notes_links = parseJsonConfigVal(row.study_notes_links, []);
       if (row.test_result_links !== undefined) config.test_result_links = parseJsonConfigVal(row.test_result_links, []);
       if (row.search_filter_levels !== undefined) {
         config.search_filter_levels = parseJsonConfigVal(row.search_filter_levels, config.search_filter_levels);

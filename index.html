@@ -154,13 +154,17 @@
         <!-- TAB 3: CHAT (Instagram DM Order: Top Bar -> Search -> Notes -> Filter Pills -> 3 Authority Chats) -->
         <section id="tab-inbox" class="tab-panel" aria-label="Chat and Helpdesk">
           <div class="panel-pad">
-            <div class="chat-top-bar">
+            <div class="chat-top-bar" id="chat-stealth-header">
               <div class="chat-semester-wrap">
-                <select id="chat-semester-select" class="chat-semester-select" aria-label="Select Semester"></select>
+                <button type="button" id="chat-semester-trigger" class="chat-semester-trigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span id="chat-semester-label">SY-C Semester 3</span>
+                  <svg viewBox="0 0 24 24" style="width:16px;height:16px;" aria-hidden="true">
+                    <path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6"/>
+                  </svg>
+                </button>
+                <div id="chat-semester-dropdown" class="chat-semester-dropdown hidden" role="listbox" aria-label="Select Semester"></div>
+                <select id="chat-semester-select" class="hidden" aria-label="Select Semester"></select>
               </div>
-              <button id="btn-chat-level3-unlock" class="header-plain-btn" type="button" title="Authority Level 3" aria-label="Authority Level 3">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-              </button>
             </div>
 
             <div id="chat-readonly-banner" class="alert-banner hidden" role="status">
@@ -174,7 +178,7 @@
                   <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
                   <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
-                <input id="chat-resource-search" type="search" placeholder="Search faculty, semester files, formats, posts..." autocomplete="off" />
+                <input id="chat-resource-search" type="search" placeholder="Search faculty, formats, notes &amp; study material..." autocomplete="off" />
               </div>
               <div id="chat-resource-results" class="admin-list hidden" style="margin-bottom: 12px;"></div>
             </div>
@@ -188,8 +192,8 @@
             <div id="chat-resource-chips" class="chip-row" style="margin-bottom: 12px;">
               <button type="button" class="chip active" data-chat-res="">All</button>
               <button type="button" class="chip" data-chat-res="faculty">Faculty</button>
-              <button type="button" class="chip" data-chat-res="sem_plan">Semester Files</button>
               <button type="button" class="chip" data-chat-res="formats">Formats</button>
+              <button type="button" class="chip" data-chat-res="notes">Notes &amp; Material</button>
             </div>
 
             <!-- Authority Mode Switcher (Level 2/3) -->
@@ -241,7 +245,7 @@
             <div id="search-filter-levels-container"></div>
 
             <div id="search-batch-filter-group" class="filter-group hidden">
-              <span class="filter-label">Batch (Level 2/3)</span>
+              <span class="filter-label">Batch (Amātya / Mūla-Tantra)</span>
               <div id="search-batch-chips" class="chip-row">
                 <button type="button" class="chip active" data-batch-filter="ALL_FILTER">All Batches</button>
                 <button type="button" class="chip" data-batch-filter="B1">B1</button>
@@ -258,12 +262,12 @@
         <!-- TAB 5: PROFILE & TIMETABLE -->
         <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
           <div class="profile-top-bar">
-            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Authority Level 2" aria-label="Unlock Authority Level 2">
+            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Amātya Access" aria-label="Unlock Amātya">
               <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
             </button>
             <div class="profile-top-center">
               <span class="profile-top-title">Profile</span>
-              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Authority Level 2</button>
+              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Amātya</button>
             </div>
             <div class="header-right">
               <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
@@ -405,6 +409,25 @@
           <textarea id="create-description" rows="2" maxlength="1200" placeholder="Optional short remark shown outside the white poster..."></textarea>
         </div>
 
+        <div id="create-share-attach-box" class="share-attach-box">
+          <div id="create-share-status" class="share-status-badge hidden"></div>
+          <div class="share-attach-row">
+            <button type="button" id="btn-create-attach-file" class="btn btn-secondary btn-xs share-attach-btn">
+              <svg viewBox="0 0 24 24" class="icon-svg" aria-hidden="true">
+                <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/>
+              </svg>
+              <span>Attach PDF / File</span>
+            </button>
+            <span class="muted-text" style="font-size: 11.5px;">Auto-uploads to class-docs</span>
+          </div>
+          <input
+            type="file"
+            id="create-share-file-input"
+            class="hidden"
+            accept="application/pdf,.pdf,application/msword,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx,application/vnd.ms-excel,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx,application/vnd.ms-powerpoint,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,.pptx,image/*,.png,.jpg,.jpeg"
+          />
+        </div>
+
         <div class="form-group" id="create-drive-group">
           <label for="create-drive-url">Google Drive Resource Link (optional)</label>
           <input id="create-drive-url" type="url" placeholder="https://drive.google.com/..." />
@@ -515,6 +538,13 @@
         <div id="story-tap-right" class="story-tap-zone story-tap-right"></div>
       </div>
 
+      <div id="story-mandala-frame" class="story-mandala-frame hidden" aria-hidden="true">
+        <svg class="mandala-corner mandala-tl" viewBox="0 0 40 40"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M2 22C2 10 10 2 22 2M6 30C6 16 16 6 30 6M2 12c5 0 10-5 10-10M10 10c4 2 7 6 7 10"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg>
+        <svg class="mandala-corner mandala-tr" viewBox="0 0 40 40"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M2 22C2 10 10 2 22 2M6 30C6 16 16 6 30 6M2 12c5 0 10-5 10-10M10 10c4 2 7 6 7 10"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg>
+        <svg class="mandala-corner mandala-bl" viewBox="0 0 40 40"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M2 22C2 10 10 2 22 2M6 30C6 16 16 6 30 6M2 12c5 0 10-5 10-10M10 10c4 2 7 6 7 10"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg>
+        <svg class="mandala-corner mandala-br" viewBox="0 0 40 40"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M2 22C2 10 10 2 22 2M6 30C6 16 16 6 30 6M2 12c5 0 10-5 10-10M10 10c4 2 7 6 7 10"/><circle cx="7" cy="7" r="2" fill="currentColor"/></svg>
+      </div>
+
       <div id="story-viewer-body" class="story-viewer-body"></div>
       <div id="story-bottom-bar" class="story-bottom-bar hidden"></div>
     </div>
@@ -614,22 +644,22 @@
         <div class="card-box stack-form">
           <div class="semester-card-top">
             <div>
-              <span class="filter-label" style="margin-bottom: 2px;">Attendance Access Control</span>
-              <div class="post-subline">Temporarily lock Authority Level 2 from creating or editing attendance.</div>
+              <span class="filter-label" style="margin-bottom: 2px;">Upasthiti Access Control</span>
+              <div class="post-subline">Temporarily lock Amātya from creating or editing Upasthiti sheets.</div>
             </div>
             <label class="toggle-row" for="admin-attendance-lock-toggle" style="font-size: 12px;">
               <input id="admin-attendance-lock-toggle" type="checkbox" />
-              <span>Block Level 2</span>
+              <span>Lock Amātya Upasthiti Access</span>
             </label>
           </div>
         </div>
 
         <form id="form-update-tier-passwords" class="card-box stack-form">
-          <span class="filter-label" style="margin-bottom: 0;">Update Authority Passwords</span>
+          <span class="filter-label" style="margin-bottom: 0;">Update Tier Passwords</span>
           <div class="form-row">
             <select id="admin-pass-tier-select" class="role-select">
-              <option value="2">Authority Level 2</option>
-              <option value="3">Authority Level 3</option>
+              <option value="2">Amātya</option>
+              <option value="3">Mūla-Tantra</option>
             </select>
             <input id="admin-pass-new-input" type="password" required minlength="4" placeholder="New password..." />
           </div>
@@ -677,6 +707,19 @@
             <button type="submit" class="btn btn-primary btn-xs">+ Add Format</button>
           </div>
           <div id="admin-format-list" class="admin-list" style="margin-top: 6px;"></div>
+        </form>
+
+        <form id="form-add-study-note" class="card-box stack-form">
+          <span class="filter-label" style="margin-bottom: 0;">Notes &amp; Study Material (@vit.edu Drive)</span>
+          <div class="form-row">
+            <input id="note-title" type="text" required placeholder="Title (e.g. FDS Unit 1-3 Notes)" maxlength="80" />
+            <input id="note-subject" type="text" placeholder="Subject (e.g. FDS)" maxlength="40" />
+          </div>
+          <div class="form-row">
+            <input id="note-url" type="url" required placeholder="https://drive.google.com/..." />
+            <button type="submit" class="btn btn-primary btn-xs">+ Add Note</button>
+          </div>
+          <div id="admin-notes-list" class="admin-list" style="margin-top: 6px;"></div>
         </form>
 
         <form id="form-add-search-filter" class="card-box stack-form">
@@ -874,12 +917,12 @@
     </div>
   </div>
 
-  <!-- Authority Level 2 / Level 3 Password Unlock Modal -->
+  <!-- Amātya / Mūla-Tantra Password Unlock Modal -->
   <div id="modal-tier-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tier-auth-title">
     <div class="modal-sheet">
       <div class="modal-header">
         <div>
-          <h3 id="tier-auth-title">Authority Level 2</h3>
+          <h3 id="tier-auth-title">Amātya</h3>
           <p id="tier-auth-subtitle" class="muted-text">Enter authority password</p>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-tier-auth" aria-label="Close">&times;</button>
@@ -887,7 +930,7 @@
       <form id="form-tier-auth" class="stack-form">
         <input type="hidden" id="tier-auth-target" value="2" />
         <div class="form-group">
-          <label for="tier-auth-password">Authority Password</label>
+          <label for="tier-auth-password">Password</label>
           <input id="tier-auth-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <button type="submit" class="btn btn-primary btn-full">Verify &amp; Unlock</button>
@@ -895,43 +938,111 @@
     </div>
   </div>
 
-  <!-- Profile Hamburger Menu Modal (Exports & Test Result Links) -->
+  <!-- Profile Hamburger Drawer Modal (3 Horizontal Tabs: Timeline | Exam | Result) -->
   <div id="modal-profile-menu" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="profile-menu-title">
     <div class="modal-sheet modal-sheet-tall">
       <div class="modal-header">
         <div>
-          <h3 id="profile-menu-title">Class Exports &amp; Results</h3>
-          <p class="muted-text">Directory CSV, Poll Results &amp; Official Result Links</p>
+          <h3 id="profile-menu-title">Class Drawer</h3>
+          <p class="muted-text" id="profile-menu-sem-label">Timeline, Exam &amp; Results</p>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-profile-menu" aria-label="Close">&times;</button>
       </div>
 
-      <div class="tracker-dash-actions">
-        <button type="button" id="btn-export-directory-csv" class="btn btn-secondary btn-sm">Export Directory CSV</button>
-        <button type="button" id="btn-export-polls-csv" class="btn btn-primary btn-sm">Export Poll Results CSV</button>
+      <div class="segmented-control" id="profile-drawer-tabs" style="margin-bottom: 12px;">
+        <button type="button" class="seg-btn active" data-drawer-tab="timeline">Timeline</button>
+        <button type="button" class="seg-btn" data-drawer-tab="exam">Exam</button>
+        <button type="button" class="seg-btn" data-drawer-tab="result">Result</button>
       </div>
 
-      <div class="panel-title-row" style="margin-top: 8px; margin-bottom: 8px;">
-        <span class="filter-label" style="margin-bottom: 0;">Test Result Drive Links</span>
-        <button type="button" id="btn-toggle-add-result-link" class="btn btn-primary btn-xs hidden">+ Add Link</button>
+      <!-- TAB 1: TIMELINE (Timetable PDF, Semester Plan, Holiday List, Amātya/Mūla-Tantra Student Directory CSV) -->
+      <div id="drawer-panel-timeline" class="stack-form">
+        <div class="panel-title-row" style="margin-bottom: 4px;">
+          <span class="filter-label" style="margin-bottom: 0;">Semester Plan, Timetable &amp; Holidays</span>
+          <button type="button" id="btn-toggle-add-timeline-doc" class="btn btn-primary btn-xs hidden">+ Add Link</button>
+        </div>
+
+        <form id="form-add-timeline-doc" class="card-box stack-form hidden">
+          <div class="form-group">
+            <label for="timeline-doc-title">Document Title</label>
+            <input id="timeline-doc-title" type="text" required maxlength="100" placeholder="e.g. Timetable PDF / Holiday List / Sem Plan" />
+          </div>
+          <div class="form-group">
+            <label for="timeline-doc-url">Google Drive URL</label>
+            <input id="timeline-doc-url" type="url" required placeholder="https://drive.google.com/..." />
+          </div>
+          <div class="form-row">
+            <button type="button" id="btn-cancel-timeline-doc" class="btn btn-secondary btn-xs">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+          </div>
+        </form>
+
+        <div id="drawer-timeline-list" class="admin-list"></div>
+
+        <div id="drawer-directory-export-box" class="card-box hidden" style="margin-top: 6px;">
+          <div class="panel-title-row" style="margin-bottom: 6px;">
+            <span class="filter-label" style="margin-bottom: 0;">Student Directory Export</span>
+            <span class="pill-badge pill-saffron">Amātya / Mūla-Tantra</span>
+          </div>
+          <button type="button" id="btn-export-directory-csv" class="btn btn-secondary btn-sm btn-full">Export Student Info CSV / Excel</button>
+        </div>
       </div>
 
-      <form id="form-add-result-link" class="card-box stack-form hidden" style="margin-bottom: 12px;">
-        <div class="form-group">
-          <label for="result-link-title">Exam / Test Title</label>
-          <input id="result-link-title" type="text" required maxlength="100" placeholder="e.g. SY Sem-4 Midsem Results" />
+      <!-- TAB 2: EXAM (Assessment Details, CIA / Exam Schedules, Exam Guidelines) -->
+      <div id="drawer-panel-exam" class="stack-form hidden">
+        <div class="panel-title-row" style="margin-bottom: 4px;">
+          <span class="filter-label" style="margin-bottom: 0;">Assessment, CIA &amp; Exam Schedules</span>
+          <button type="button" id="btn-toggle-add-exam-doc" class="btn btn-primary btn-xs hidden">+ Add Link</button>
         </div>
-        <div class="form-group">
-          <label for="result-link-url">Google Drive URL</label>
-          <input id="result-link-url" type="url" required placeholder="https://drive.google.com/..." />
-        </div>
-        <div class="form-row">
-          <button type="button" id="btn-cancel-result-link" class="btn btn-secondary btn-xs">Cancel</button>
-          <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
-        </div>
-      </form>
 
-      <div id="test-result-links-list" class="admin-list"></div>
+        <form id="form-add-exam-doc" class="card-box stack-form hidden">
+          <div class="form-group">
+            <label for="exam-doc-title">Exam / Assessment Title</label>
+            <input id="exam-doc-title" type="text" required maxlength="100" placeholder="e.g. CIA Schedule / Exam Guidelines" />
+          </div>
+          <div class="form-group">
+            <label for="exam-doc-url">Google Drive URL</label>
+            <input id="exam-doc-url" type="url" required placeholder="https://drive.google.com/..." />
+          </div>
+          <div class="form-row">
+            <button type="button" id="btn-cancel-exam-doc" class="btn btn-secondary btn-xs">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+          </div>
+        </form>
+
+        <div id="drawer-exam-list" class="admin-list"></div>
+      </div>
+
+      <!-- TAB 3: RESULT (Poll Results + Official Test / Exam Result Drive Links) -->
+      <div id="drawer-panel-result" class="stack-form hidden">
+        <div class="panel-title-row" style="margin-bottom: 4px;">
+          <span class="filter-label" style="margin-bottom: 0;">Poll Results</span>
+          <button type="button" id="btn-export-polls-csv" class="btn btn-primary btn-xs">Export Poll CSV</button>
+        </div>
+        <div id="drawer-poll-results-list" class="admin-list"></div>
+
+        <div class="panel-title-row" style="margin-top: 8px; margin-bottom: 4px;">
+          <span class="filter-label" style="margin-bottom: 0;">Exam &amp; Test Result Drive Links</span>
+          <button type="button" id="btn-toggle-add-result-link" class="btn btn-primary btn-xs hidden">+ Add Link</button>
+        </div>
+
+        <form id="form-add-result-link" class="card-box stack-form hidden">
+          <div class="form-group">
+            <label for="result-link-title">Exam / Test Title</label>
+            <input id="result-link-title" type="text" required maxlength="100" placeholder="e.g. SY Sem-3 Midsem Results" />
+          </div>
+          <div class="form-group">
+            <label for="result-link-url">Google Drive URL</label>
+            <input id="result-link-url" type="url" required placeholder="https://drive.google.com/..." />
+          </div>
+          <div class="form-row">
+            <button type="button" id="btn-cancel-result-link" class="btn btn-secondary btn-xs">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+          </div>
+        </form>
+
+        <div id="test-result-links-list" class="admin-list"></div>
+      </div>
     </div>
   </div>
 
@@ -944,7 +1055,7 @@
       </div>
       <div id="reel-create-type-tabs" class="segmented-control">
         <button type="button" class="seg-btn active" data-reel-kind="video">YouTube Reel</button>
-        <button type="button" class="seg-btn" data-reel-kind="ad">Club Advertisement</button>
+        <button type="button" class="seg-btn" data-reel-kind="ad">Club Poster Ad</button>
       </div>
       <form id="form-reel-create" class="stack-form">
         <input type="hidden" id="reel-edit-id" value="" />
@@ -960,12 +1071,24 @@
           </div>
         </div>
         <div class="form-group" id="reel-yt-group">
-          <label for="reel-yt-input">YouTube Shorts URL or ID</label>
+          <label for="reel-yt-input">YouTube Shorts URL or ID <span class="muted-text" id="reel-yt-optional-hint">(optional for Poster Ads)</span></label>
           <input id="reel-yt-input" type="text" placeholder="https://youtube.com/shorts/..." />
         </div>
-        <div class="form-group hidden" id="reel-ad-image-group">
-          <label for="reel-ad-image-input">Ad Poster Image Link (Drive share link or URL)</label>
-          <input id="reel-ad-image-input" type="url" placeholder="https://drive.google.com/file/d/.../view" />
+        <div class="stack-form hidden" id="reel-ad-image-group" style="gap: 8px;">
+          <div class="share-attach-box">
+            <div id="reel-poster-upload-status" class="share-status-badge hidden"></div>
+            <div class="share-attach-row">
+              <button type="button" id="btn-reel-upload-poster" class="btn btn-secondary btn-xs share-attach-btn">
+                <span>Upload Club Poster Image</span>
+              </button>
+              <span class="muted-text" style="font-size: 11px;">Saves to Storage &quot;posters&quot;</span>
+            </div>
+            <input type="file" id="reel-poster-file-input" class="hidden" accept="image/*,.png,.jpg,.jpeg,.webp" />
+          </div>
+          <div class="form-group">
+            <label for="reel-ad-image-input">Or Poster Image Link (Storage URL or Drive link)</label>
+            <input id="reel-ad-image-input" type="url" placeholder="https://..." />
+          </div>
         </div>
         <div class="form-group">
           <label for="reel-desc-input">Description</label>
@@ -973,7 +1096,7 @@
         </div>
         <div id="reel-cta-list-wrap" class="hidden stack-form" style="gap: 8px;">
           <div class="panel-title-row" style="margin-bottom: 0;">
-            <span class="filter-label" style="margin-bottom: 0;">Platform CTA Buttons (Auto-colored)</span>
+            <span class="filter-label" style="margin-bottom: 0;">CTA Buttons &amp; Platform Color</span>
             <button type="button" id="btn-add-reel-cta" class="btn btn-secondary btn-xs">+ Add CTA</button>
           </div>
           <div id="reel-cta-inputs-list" class="stack-form" style="gap: 8px;"></div>
@@ -1069,37 +1192,37 @@
     </div>
   </div>
 
-  <!-- Attendance Portal Modal (Opened via Home Heart Icon) -->
+  <!-- Upasthiti Attendance Portal Modal (Opened via Home Heart Icon) -->
   <div id="modal-attendance" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title">
     <div class="modal-sheet modal-sheet-tall">
       <div class="modal-header">
         <div>
-          <h3 id="attendance-modal-title">Attendance Portal</h3>
-          <p id="attendance-modal-subtitle" class="muted-text">Check-in, roll-call &amp; session logs</p>
+          <h3 id="attendance-modal-title" style="color: #ffb347;">Upasthiti</h3>
+          <p id="attendance-modal-subtitle" class="muted-text">Mark Upasthita, roll-call &amp; session logs</p>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-attendance" aria-label="Close">&times;</button>
       </div>
 
-      <!-- Student Level 1 View -->
+      <!-- Sabhya (Level 1 Student) View -->
       <div id="attendance-student-view" class="stack-form">
         <div id="attendance-active-checkin"></div>
         <div class="panel-title-row" style="margin: 8px 0 4px;">
           <span class="filter-label" style="margin-bottom: 0;">Recorded Sessions</span>
-          <span id="attendance-personal-summary" class="pill-badge pill-accent">Present: 0 / 0 Recorded Sessions</span>
+          <span id="attendance-personal-summary" class="pill-badge pill-saffron">Upasthita: 0 / 0 Recorded Sessions</span>
         </div>
         <div id="attendance-student-log" class="admin-list"></div>
       </div>
 
-      <!-- Authority Level 2 / Level 3 View -->
+      <!-- Amātya (Level 2) / Mūla-Tantra (Level 3) View -->
       <div id="attendance-authority-view" class="hidden stack-form">
         <div id="attendance-locked-banner" class="alert-banner hidden" role="alert">
-          Attendance is currently locked by Authority Level 3.
+          Upasthiti is currently locked by Mūla-Tantra.
         </div>
 
         <div id="attendance-auth-controls" class="stack-form">
           <div class="panel-title-row" style="margin-bottom: 4px;">
-            <span class="filter-label" style="margin-bottom: 0;">Attendance Sessions</span>
-            <button type="button" id="btn-toggle-create-att" class="btn btn-primary btn-xs">+ New Session</button>
+            <span class="filter-label" style="margin-bottom: 0;">Upasthiti Sessions</span>
+            <button type="button" id="btn-toggle-create-att" class="btn btn-saffron btn-xs">+ New Session</button>
           </div>
 
           <form id="form-create-attendance" class="card-box stack-form hidden">
@@ -1127,7 +1250,7 @@
               <div class="form-group">
                 <label for="att-session-type">Type</label>
                 <select id="att-session-type" required>
-                  <option value="Theory">Theory (All Batches)</option>
+                  <option value="Theory">Theory (ALL)</option>
                   <option value="Lab">Lab (Batch Specific)</option>
                 </select>
               </div>
@@ -1145,6 +1268,7 @@
                 <label for="att-closes-in">Self Check-In Window</label>
                 <select id="att-closes-in">
                   <option value="">Manual Roll-Call Only (Blank)</option>
+                  <option value="3">3 minutes</option>
                   <option value="5">5 minutes</option>
                   <option value="10">10 minutes</option>
                   <option value="15">15 minutes</option>
@@ -1159,7 +1283,7 @@
             </div>
             <div class="form-row">
               <button type="button" id="btn-cancel-create-att" class="btn btn-secondary btn-xs">Cancel</button>
-              <button type="submit" class="btn btn-primary btn-xs">Create Session</button>
+              <button type="submit" class="btn btn-saffron btn-xs">Create Session</button>
             </div>
           </form>
         </div>
@@ -1169,17 +1293,17 @@
         <div id="attendance-rollcall-panel" class="hidden stack-form">
           <div class="panel-title-row" style="margin-bottom: 4px;">
             <button type="button" id="btn-att-back-sessions" class="btn btn-secondary btn-xs">&lsaquo; Sessions</button>
-            <span id="att-headcount-badge" class="pill-badge pill-accent">0 / 0 Present</span>
+            <span id="att-headcount-badge" class="pill-badge pill-saffron">0 / 0 Upasthita</span>
           </div>
           <div id="att-sheet-meta" class="post-subline"></div>
           <div class="tracker-dash-actions">
             <button type="button" id="btn-att-finalize" class="btn btn-danger btn-xs">Finalize Sheet</button>
-            <button type="button" id="btn-att-export-csv" class="btn btn-primary btn-xs">Export CSV</button>
+            <button type="button" id="btn-att-export-csv" class="btn btn-saffron btn-xs">Export CSV</button>
           </div>
           <div id="att-filter-tabs" class="segmented-control" style="margin-bottom: 6px;">
             <button type="button" class="seg-btn active" data-att-filter="all">All</button>
-            <button type="button" class="seg-btn" data-att-filter="present">Present</button>
-            <button type="button" class="seg-btn" data-att-filter="absent">Absent</button>
+            <button type="button" class="seg-btn" data-att-filter="present">Upasthita</button>
+            <button type="button" class="seg-btn" data-att-filter="absent">Anupasthita</button>
           </div>
           <div id="att-rollcall-list" class="admin-list"></div>
         </div>
@@ -1240,7 +1364,7 @@
           <input id="sem-rename-new" type="text" required minlength="2" maxlength="30" placeholder="e.g. SY-Sem4" />
         </div>
         <div class="form-group">
-          <label for="sem-rename-password">Authority Level 3 Password</label>
+          <label for="sem-rename-password">Mūla-Tantra Password</label>
           <input id="sem-rename-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <div class="form-row">
@@ -1268,7 +1392,7 @@
       <form id="form-semester-delete" class="stack-form">
         <input type="hidden" id="sem-delete-name" value="" />
         <div class="form-group">
-          <label for="sem-delete-password">Authority Level 3 Password</label>
+          <label for="sem-delete-password">Mūla-Tantra Password</label>
           <input id="sem-delete-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <div class="form-row">

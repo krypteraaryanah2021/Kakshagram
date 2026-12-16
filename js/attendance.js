@@ -22,6 +22,17 @@ let cachedAttRecords = [];
 let activeRollCallSessionId = null;
 let rollCallFilterMode = 'all'; // 'all' | 'present' | 'absent'
 let attCountdownTimer = null;
+let resolvedAttendanceTable = 'attendance_entries';
+
+function isMissingTableError(err) {
+  const msg = String(err?.message || '');
+  return (
+    err?.code === '42P01' ||
+    err?.code === 'PGRST205' ||
+    /Could not find the table/i.test(msg) ||
+    /does not exist/i.test(msg)
+  );
+}
 
 function stopAttCountdownTimer() {
   if (attCountdownTimer) {
@@ -48,18 +59,22 @@ function startAttCountdownTimer() {
 async function fetchAttendanceData() {
   if (!supabase || !appState.profile?.is_approved) return;
 
-  const [sessionsRes, recordsRes] = await Promise.all([
+  const [sessionsRes] = await Promise.all([
     supabase
       .from('attendance_sessions')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(120),
-    supabase
-      .from('attendance_records')
-      .select('*'),
     loadAppConfigCache(true),
     loadProfilesCache()
   ]);
+
+  let recordsRes = await supabase.from(resolvedAttendanceTable).select('*');
+  if (recordsRes.error && isMissingTableError(recordsRes.error)) {
+    resolvedAttendanceTable =
+      resolvedAttendanceTable === 'attendance_entries' ? 'attendance_records' : 'attendance_entries';
+    recordsRes = await supabase.from(resolvedAttendanceTable).select('*');
+  }
 
   if (sessionsRes.error) throw sessionsRes.error;
   if (recordsRes.error) throw recordsRes.error;
@@ -113,7 +128,7 @@ function renderStudentAttendanceView() {
   if (!activeCheckinSessions.length) {
     checkinEl.innerHTML = `
       <div class="card-box" style="text-align: center;">
-        <div class="muted-text" style="font-size: 13px;">No active attendance session right now.</div>
+        <div class="muted-text" style="font-size: 13px;">No active Upasthiti session right now.</div>
       </div>
     `;
   } else {
@@ -126,7 +141,7 @@ function renderStudentAttendanceView() {
         const needsCode = Boolean(String(s.passcode || '').trim());
 
         return `
-          <div class="att-checkin-card">
+          <div class="att-checkin-card" style="border-color: rgba(255, 153, 51, 0.35);">
             <div class="task-top" style="margin-bottom: 6px;">
               <div>
                 <div class="author-name" style="font-size: 15px;">${escapeHtml(s.subject_name)} (${escapeHtml(s.subject_code)})</div>
@@ -134,21 +149,21 @@ function renderStudentAttendanceView() {
               </div>
               ${
                 s.closes_at
-                  ? `<span class="pill-badge pill-deadline" data-att-countdown="${escapeHtml(s.closes_at)}">${escapeHtml(formatCountdown(s.closes_at))}</span>`
-                  : `<span class="pill-badge pill-accent">Open</span>`
+                  ? `<span class="pill-badge pill-saffron" data-att-countdown="${escapeHtml(s.closes_at)}">${escapeHtml(formatCountdown(s.closes_at))}</span>`
+                  : `<span class="pill-badge pill-saffron">Open</span>`
               }
             </div>
 
             ${
               isPresent
-                ? `<div class="pill-badge pill-cat-Feedback" style="width: fit-content; margin-top: 6px;">✓ Marked Present</div>`
+                ? `<div class="pill-badge pill-cat-Feedback" style="width: fit-content; margin-top: 6px;">✓ Upasthita</div>`
                 : `<form class="form-row att-checkin-form" data-att-checkin="${escapeHtml(s.id)}" style="margin-top: 8px; align-items: center;">
                     ${
                       needsCode
                         ? `<input type="text" class="att-code-input" maxlength="4" required placeholder="4-digit code" autocomplete="off" />`
                         : ''
                     }
-                    <button type="submit" class="btn btn-primary btn-sm" style="flex: 1;">Mark Present</button>
+                    <button type="submit" class="btn btn-saffron btn-sm" style="flex: 1;">Mark Upasthita</button>
                   </form>`
             }
           </div>
@@ -180,13 +195,13 @@ function renderStudentAttendanceView() {
   });
 
   if (summaryEl) {
-    summaryEl.textContent = `Present: ${presentCount} / ${recordedSessions.length} Recorded Sessions`;
+    summaryEl.textContent = `Upasthita: ${presentCount} / ${recordedSessions.length} Recorded Sessions`;
   }
 
   if (!recordedSessions.length) {
     logEl.innerHTML = `
       <div class="empty-state">
-        <div class="empty-state-title">No recorded attendance yet</div>
+        <div class="empty-state-title">No recorded Upasthiti yet</div>
         <p>Your recorded lectures and lab attendance will show here.</p>
       </div>
     `;
@@ -205,7 +220,7 @@ function renderStudentAttendanceView() {
             <div class="result-link-title">${escapeHtml(s.subject_name)} (${escapeHtml(s.subject_code)})</div>
             <div class="post-subline">${escapeHtml(dateStr)} · ${escapeHtml(s.lecture_time)} · ${escapeHtml(batchLabel)} · ${escapeHtml(s.location)}</div>
           </div>
-          <span class="pill-badge ${isPresent ? 'pill-cat-Feedback' : 'pill-cat-Defaulter'}">${isPresent ? 'Present' : 'Absent'}</span>
+          <span class="pill-badge ${isPresent ? 'pill-cat-Feedback' : 'pill-cat-Defaulter'}">${isPresent ? 'Upasthita' : 'Anupasthita'}</span>
         </div>
       `;
     })
@@ -231,43 +246,61 @@ async function handleStudentSelfCheckin(sessionId, enteredCode) {
 
   setLoading(true);
   try {
-    await upsertAttendanceRecord(session.id, appState.profile.id, 'present');
-    showToast('Marked Present!', 'success');
+    await upsertAttendanceRecord(session.id, appState.profile.id, 'present', true);
+    showToast('Marked Upasthita!', 'success');
     await fetchAttendanceData();
     renderAttendanceModalBody();
   } catch (err) {
-    showToast(err.message || 'Could not mark attendance.', 'error');
+    showToast(err.message || 'Could not mark Upasthita.', 'error');
   } finally {
     setLoading(false);
   }
 }
 
-/* ==================== AUTHORITY LEVEL 2 & LEVEL 3 VIEW ==================== */
+/* ==================== AMĀTYA & MŪLA-TANTRA VIEW ==================== */
 
-async function upsertAttendanceRecord(sessionId, studentId, status) {
-  const recMap = getRecordsMapForSession(sessionId);
-  const existing = recMap.get(studentId);
-  if (existing) {
-    const { error } = await supabase
-      .from('attendance_records')
-      .update({ status, marked_by: appState.profile.id })
-      .eq('id', existing.id);
-    if (error) throw error;
-    return;
-  }
-
+async function upsertAttendanceRecord(sessionId, studentId, status, markedBySelf = false) {
   const payload = {
     session_id: sessionId,
     student_id: studentId,
     status,
+    marked_by_self: Boolean(markedBySelf),
     marked_by: appState.profile.id
   };
-  let res = await supabase.from('attendance_records').insert(payload);
-  if (res.error && String(res.error.message || '').includes('marked_by')) {
-    delete payload.marked_by;
-    res = await supabase.from('attendance_records').insert(payload);
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const res = await supabase
+      .from(resolvedAttendanceTable)
+      .upsert(payload, { onConflict: 'session_id,student_id' });
+    if (!res.error) return;
+    if (isMissingTableError(res.error)) {
+      resolvedAttendanceTable =
+        resolvedAttendanceTable === 'attendance_entries' ? 'attendance_records' : 'attendance_entries';
+      continue;
+    }
+    const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+    if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(payload, missingCol[1])) {
+      delete payload[missingCol[1]];
+      continue;
+    }
+    if (res.error.code === '42P10' || /no unique or exclusion constraint/i.test(String(res.error.message || ''))) {
+      break;
+    }
+    throw res.error;
   }
-  if (res.error) throw res.error;
+
+  const recMap = getRecordsMapForSession(sessionId);
+  const existing = recMap.get(studentId);
+  if (existing) {
+    const upd = { ...payload };
+    delete upd.session_id;
+    delete upd.student_id;
+    const { error } = await supabase.from(resolvedAttendanceTable).update(upd).eq('id', existing.id);
+    if (error) throw error;
+    return;
+  }
+  const { error } = await supabase.from(resolvedAttendanceTable).insert(payload);
+  if (error) throw error;
 }
 
 function renderAuthoritySessionsList() {
@@ -324,9 +357,9 @@ function renderAuthoritySessionsList() {
                 <span class="pill-badge pill-batch">${escapeHtml(s.session_type)} · ${escapeHtml(batchLabel)}</span>
               </div>
               <div class="post-subline">${escapeHtml(dateStr)} · ${escapeHtml(s.lecture_time)} · ${escapeHtml(s.location)}</div>
-              <div class="post-subline" style="margin-top: 3px;">${presentCount} / ${targetStudents.length} Present</div>
+              <div class="post-subline" style="margin-top: 3px;">${presentCount} / ${targetStudents.length} Upasthita</div>
             </div>
-            <span class="pill-badge ${s.is_finalized ? 'pill-cat-Feedback' : 'pill-accent'}">${s.is_finalized ? 'Finalized' : 'Active'}</span>
+            <span class="pill-badge ${s.is_finalized ? 'pill-cat-Feedback' : 'pill-saffron'}">${s.is_finalized ? 'Finalized' : 'Active'}</span>
           </div>
         </div>
       `;
@@ -360,7 +393,7 @@ function renderRollCallSheet(sessionId, readOnlyLocked) {
   const presentCount = targetStudents.filter((stu) => recMap.get(stu.id)?.status === 'present').length;
   const batchLabel = session.batch_id ? (appState.batchesById[session.batch_id] || 'Lab') : 'All Batches';
 
-  if (headcountEl) headcountEl.textContent = `${presentCount} / ${targetStudents.length} Present`;
+  if (headcountEl) headcountEl.textContent = `${presentCount} / ${targetStudents.length} Upasthita`;
   if (metaEl) {
     metaEl.textContent = `${session.subject_name} (${session.subject_code}) · ${session.lecture_time} · ${session.session_type} (${batchLabel}) · ${session.location}`;
   }
@@ -404,7 +437,7 @@ function renderRollCallSheet(sessionId, readOnlyLocked) {
             data-next-status="${isPresent ? 'absent' : 'present'}"
             ${sheetLockedForMe ? 'disabled' : ''}
           >
-            ${isPresent ? 'Present' : 'Absent'}
+            ${isPresent ? 'Upasthita' : 'Anupasthita'}
           </button>
         </div>
       `;
@@ -449,7 +482,7 @@ function handleExportAttendanceCsv() {
       stu.full_name || '',
       stu.prn || '',
       batchCode,
-      isPresent ? 'Present' : 'Absent'
+      isPresent ? 'Upasthita' : 'Anupasthita'
     ];
   });
 
@@ -481,12 +514,12 @@ function renderAttendanceModalBody() {
   if (isAuthView) {
     if (subtitleEl) {
       subtitleEl.textContent = isLevel3Unlocked()
-        ? 'Authority Level 3 · Manage, verify & export attendance'
-        : 'Authority Level 2 · Create & verify batch roll-call';
+        ? 'Mūla-Tantra · Manage, verify & export Upasthiti'
+        : 'Amātya · Create & verify batch roll-call';
     }
     renderAuthoritySessionsList();
   } else {
-    if (subtitleEl) subtitleEl.textContent = 'Check in to live sessions & review your attendance';
+    if (subtitleEl) subtitleEl.textContent = 'Check in to live sessions & review your Upasthiti';
     renderStudentAttendanceView();
   }
 }
@@ -555,7 +588,7 @@ export function initAttendanceModule() {
     event.preventDefault();
     if (!supabase || !appState.profile || !isLevel2Unlocked()) return;
     if (Boolean(appState.appConfig?.attendance_locked_by_cr) && !isLevel3Unlocked()) {
-      showToast('Attendance is currently locked by Authority Level 3.', 'error');
+      showToast('Upasthiti is currently locked by Mūla-Tantra.', 'error');
       return;
     }
     if (!hasAuthorityFlag('can_attendance')) {
@@ -631,7 +664,7 @@ export function initAttendanceModule() {
 
   document.getElementById('btn-att-finalize')?.addEventListener('click', async () => {
     if (!activeRollCallSessionId || !supabase) return;
-    if (!window.confirm('Finalize this attendance sheet? Authority Level 2 will no longer be able to edit it.')) return;
+    if (!window.confirm('Finalize this Upasthiti sheet? Amātya will no longer be able to edit it.')) return;
     setLoading(true);
     try {
       const { error } = await supabase

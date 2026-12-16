@@ -30,6 +30,11 @@ import {
 import { loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
 import { loadInboxTab, loadTimetable } from './inbox.js';
 import { refreshAttendanceData } from './attendance.js';
+import {
+  cleanFilenameToTitle,
+  extractShareableFile,
+  uploadSharedFileToClassDocs
+} from './share.js';
 
 let adminTabMode = 'pending'; // 'pending' | 'directory' | 'trackers'
 let adminBatchFilter = 'ALL';
@@ -138,6 +143,7 @@ function setCreateTypeUI(type) {
   document.getElementById('create-batch-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-body-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-description-group')?.classList.toggle('hidden', !isPost);
+  document.getElementById('create-share-attach-box')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-drive-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
@@ -170,7 +176,7 @@ export function openCreateModal(type = 'post', existingItem = null) {
   }
 
   if (!isLevel2Unlocked()) {
-    showToast('Unlock Level 2 mode from Profile first.', 'error');
+    showToast('Unlock Amātya mode from Profile first.', 'error');
     return;
   }
 
@@ -194,6 +200,10 @@ export function openCreateModal(type = 'post', existingItem = null) {
   const form = document.getElementById('form-create-content');
   form?.reset();
   resetPollInputs();
+  setShareStatusBadge('', '');
+  document.getElementById('btn-create-attach-file')?.classList.remove('is-highlighted');
+  const shareFileInput = document.getElementById('create-share-file-input');
+  if (shareFileInput) shareFileInput.value = '';
 
   const editIdInput = document.getElementById('create-edit-id');
   const titleHeading = document.getElementById('modal-create-title');
@@ -267,6 +277,106 @@ export function openCreateModal(type = 'post', existingItem = null) {
   openModal('modal-create');
 }
 
+function setShareStatusBadge(message, variant = '') {
+  const el = document.getElementById('create-share-status');
+  if (!el) return;
+  el.classList.remove('hidden', 'is-success', 'is-warn', 'is-error');
+  if (!message) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = message;
+  if (variant === 'success') el.classList.add('is-success');
+  else if (variant === 'warn') el.classList.add('is-warn');
+  else if (variant === 'error') el.classList.add('is-error');
+}
+
+async function handleShareFileUploadToForm(file, { fillTitleIfEmpty = true } = {}) {
+  if (!file) return;
+  const submitBtn = document.getElementById('btn-create-submit');
+  const attachBtn = document.getElementById('btn-create-attach-file');
+  if (submitBtn) submitBtn.disabled = true;
+  setShareStatusBadge('Uploading shared document...', 'uploading');
+
+  try {
+    const result = await uploadSharedFileToClassDocs(file);
+    const ctaUrlInput = document.getElementById('create-cta-url');
+    const ctaLabelInput = document.getElementById('create-cta-label');
+    const imageInput = document.getElementById('create-image-url');
+    const titleInput = document.getElementById('create-title');
+
+    if (ctaUrlInput) ctaUrlInput.value = result.publicUrl;
+    if (ctaLabelInput) ctaLabelInput.value = result.suggestedCtaLabel;
+    if (result.isImage && imageInput && !imageInput.value.trim()) {
+      imageInput.value = result.publicUrl;
+    }
+    if (fillTitleIfEmpty && titleInput && !titleInput.value.trim()) {
+      titleInput.value = cleanFilenameToTitle(result.fileName);
+    }
+
+    attachBtn?.classList.remove('is-highlighted');
+    setShareStatusBadge(`Uploaded: ${result.fileName}`, 'success');
+    showToast('Document uploaded to class-docs!', 'success');
+  } catch (err) {
+    attachBtn?.classList.add('is-highlighted');
+    setShareStatusBadge(`Upload failed: ${err.message || 'Check storage permissions'}`, 'error');
+    showToast(err.message || 'Could not upload shared file.', 'error');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+export async function openCreateModalWithShare(sharePayload) {
+  openCreateModal('post');
+  if (!sharePayload) return;
+
+  const rawFiles = Array.isArray(sharePayload.files) ? sharePayload.files : [];
+  const firstFile = rawFiles.length ? extractShareableFile(rawFiles[0]) : null;
+  const rawTitle = String(sharePayload.title || '').trim();
+  const rawText = String(sharePayload.text || '').trim();
+  const rawUrl = sanitizeExternalUrl(String(sharePayload.url || '').trim());
+
+  let suggestedTitle = '';
+  if (firstFile?.name) {
+    suggestedTitle = cleanFilenameToTitle(firstFile.name);
+  }
+  if (!suggestedTitle && rawTitle) {
+    suggestedTitle = /\.[a-z0-9]{2,6}$/i.test(rawTitle) ? cleanFilenameToTitle(rawTitle) : rawTitle;
+  }
+  if (!suggestedTitle && rawText) {
+    const firstLine = rawText.split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+    if (firstLine && firstLine.length <= 100) {
+      suggestedTitle = /\.[a-z0-9]{2,6}$/i.test(firstLine) ? cleanFilenameToTitle(firstLine) : firstLine;
+    }
+  }
+
+  const titleInput = document.getElementById('create-title');
+  const bodyInput = document.getElementById('create-body');
+  const ctaUrlInput = document.getElementById('create-cta-url');
+  const ctaLabelInput = document.getElementById('create-cta-label');
+  const attachBtn = document.getElementById('btn-create-attach-file');
+
+  if (titleInput && suggestedTitle) titleInput.value = suggestedTitle;
+  if (bodyInput && rawText) bodyInput.value = rawText;
+
+  if (firstFile) {
+    await handleShareFileUploadToForm(firstFile, { fillTitleIfEmpty: true });
+  } else {
+    if (rawUrl && ctaUrlInput) {
+      ctaUrlInput.value = rawUrl;
+      if (ctaLabelInput && !ctaLabelInput.value.trim()) {
+        ctaLabelInput.value = 'Open Link';
+      }
+    }
+    attachBtn?.classList.add('is-highlighted');
+    setShareStatusBadge(
+      'Shared without binary file — tap "Attach PDF / File" below if attaching a document.',
+      'warn'
+    );
+  }
+}
+
 /* ==================== DEDICATED REELS & CLUB ADS MODAL ==================== */
 
 const REEL_EXTRAS_STORAGE_KEY = 'kakshagram_reel_extras_v1';
@@ -292,32 +402,91 @@ function setReelModalTypeUI(itemType) {
   });
 
   const isAd = safeType === 'ad';
-  document.getElementById('reel-yt-group')?.classList.toggle('hidden', isAd);
+  document.getElementById('reel-yt-group')?.classList.remove('hidden');
+  document.getElementById('reel-yt-optional-hint')?.classList.toggle('hidden', !isAd);
   document.getElementById('reel-ad-image-group')?.classList.toggle('hidden', !isAd);
   document.getElementById('reel-cta-list-wrap')?.classList.toggle('hidden', !isAd);
 
   const ytInput = document.getElementById('reel-yt-input');
   const imgInput = document.getElementById('reel-ad-image-input');
   if (ytInput) ytInput.required = !isAd;
-  if (imgInput) imgInput.required = isAd;
+  if (imgInput) imgInput.required = false;
 }
 
-function renderReelCtaInputs(ctaLinks = [{ label: '', url: '' }]) {
+function setReelPosterUploadBadge(msg, variant = '') {
+  const el = document.getElementById('reel-poster-upload-status');
+  if (!el) return;
+  el.classList.remove('hidden', 'is-success', 'is-error');
+  if (!msg) {
+    el.textContent = '';
+    el.classList.add('hidden');
+    return;
+  }
+  el.textContent = msg;
+  if (variant === 'success') el.classList.add('is-success');
+  else if (variant === 'error') el.classList.add('is-error');
+}
+
+async function handleReelPosterFileUpload(file) {
+  if (!file || !supabase) return;
+  const submitBtn = document.getElementById('btn-reel-submit');
+  if (submitBtn) submitBtn.disabled = true;
+  setReelPosterUploadBadge('Uploading poster image to posters bucket...', '');
+
+  try {
+    const safeName = String(file.name || 'club-poster.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const path = `${Date.now()}_${safeName}`;
+    const { error } = await supabase.storage.from('posters').upload(path, file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: file.type || undefined
+    });
+    if (error) throw error;
+
+    const { data: pub } = supabase.storage.from('posters').getPublicUrl(path);
+    const publicUrl = sanitizeExternalUrl(pub?.publicUrl || '');
+    if (!publicUrl) throw new Error('Could not resolve public URL for poster.');
+
+    const imgInput = document.getElementById('reel-ad-image-input');
+    if (imgInput) imgInput.value = publicUrl;
+    setReelPosterUploadBadge(`Uploaded: ${file.name}`, 'success');
+    showToast('Club poster uploaded!', 'success');
+  } catch (err) {
+    setReelPosterUploadBadge(`Upload failed: ${err.message || 'Check storage permissions'}`, 'error');
+    showToast(err.message || 'Could not upload club poster.', 'error');
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+function renderReelCtaInputs(ctaLinks = [{ label: '', url: '', color: 'auto' }]) {
   const listEl = document.getElementById('reel-cta-inputs-list');
   if (!listEl) return;
-  const rows = Array.isArray(ctaLinks) && ctaLinks.length ? ctaLinks : [{ label: '', url: '' }];
+  const rows = Array.isArray(ctaLinks) && ctaLinks.length ? ctaLinks : [{ label: '', url: '', color: 'auto' }];
 
   listEl.innerHTML = rows
     .map(
       (item, idx) => `
-      <div class="form-row reel-cta-row-item" style="align-items: center;">
-        <input type="text" class="reel-cta-label-inp" maxlength="40" placeholder="Button Label (e.g. Join WhatsApp)" value="${escapeHtml(item.label || '')}" />
-        <input type="url" class="reel-cta-url-inp" placeholder="https://..." value="${escapeHtml(item.url || '')}" />
-        ${
-          rows.length > 1
-            ? `<button type="button" class="btn btn-danger btn-xs" data-remove-reel-cta="${idx}">&times;</button>`
-            : ''
-        }
+      <div class="stack-form reel-cta-row-item" style="gap: 6px; padding: 8px; border: 1px solid var(--border-subtle); border-radius: 10px;">
+        <div class="form-row" style="align-items: center;">
+          <input type="text" class="reel-cta-label-inp" maxlength="40" placeholder="CTA (Register Now / Join Club / Learn More)" value="${escapeHtml(item.label || '')}" />
+          <select class="reel-cta-color-inp" style="max-width: 130px;">
+            <option value="auto" ${(!item.color || item.color === 'auto') ? 'selected' : ''}>Auto Color</option>
+            <option value="saffron" ${item.color === 'saffron' ? 'selected' : ''}>Saffron Gold</option>
+            <option value="kakshagram" ${item.color === 'kakshagram' ? 'selected' : ''}>Blue</option>
+            <option value="whatsapp" ${item.color === 'whatsapp' ? 'selected' : ''}>WhatsApp Green</option>
+            <option value="instagram" ${item.color === 'instagram' ? 'selected' : ''}>Instagram</option>
+            <option value="linkedin" ${item.color === 'linkedin' ? 'selected' : ''}>LinkedIn</option>
+          </select>
+        </div>
+        <div class="form-row" style="align-items: center;">
+          <input type="url" class="reel-cta-url-inp" placeholder="https://..." value="${escapeHtml(item.url || '')}" />
+          ${
+            rows.length > 1
+              ? `<button type="button" class="btn btn-danger btn-xs" data-remove-reel-cta="${idx}">&times;</button>`
+              : ''
+          }
+        </div>
       </div>
     `
     )
@@ -337,17 +506,21 @@ function collectReelCtaInputs() {
   const rows = Array.from(document.querySelectorAll('#reel-cta-inputs-list .reel-cta-row-item'));
   return rows.map((row) => ({
     label: (row.querySelector('.reel-cta-label-inp')?.value || '').trim(),
-    url: (row.querySelector('.reel-cta-url-inp')?.value || '').trim()
+    url: (row.querySelector('.reel-cta-url-inp')?.value || '').trim(),
+    color: (row.querySelector('.reel-cta-color-inp')?.value || 'auto').trim()
   }));
 }
 
 export function openReelCreateModal(existingReel = null) {
   if (!isLevel2Unlocked() || !hasAuthorityFlag('can_reel')) {
-    showToast('Unlock Level 2 with Reel permission to add or edit reels.', 'error');
+    showToast('Unlock Amātya with Reel permission to add or edit reels.', 'error');
     return;
   }
 
   document.getElementById('form-reel-create')?.reset();
+  setReelPosterUploadBadge('', '');
+  const posterFileInput = document.getElementById('reel-poster-file-input');
+  if (posterFileInput) posterFileInput.value = '';
   const editIdEl = document.getElementById('reel-edit-id');
   const headingEl = document.getElementById('modal-reel-create-title');
   const submitBtn = document.getElementById('btn-reel-submit');
@@ -362,19 +535,20 @@ export function openReelCreateModal(existingReel = null) {
     document.getElementById('reel-title-input').value = existingReel.title || '';
     document.getElementById('reel-subject-input').value = existingReel.subject_tag || '';
     document.getElementById('reel-desc-input').value = existingReel.description || '';
-    document.getElementById('reel-yt-input').value = existingReel.youtube_id && existingReel.youtube_id !== 'AD' ? existingReel.youtube_id : '';
+    document.getElementById('reel-yt-input').value =
+      existingReel.youtube_url || (existingReel.youtube_id && existingReel.youtube_id !== 'AD' ? existingReel.youtube_id : '');
     document.getElementById('reel-ad-image-input').value = existingReel.image_url || '';
     renderReelCtaInputs(
       Array.isArray(existingReel.cta_links) && existingReel.cta_links.length
         ? existingReel.cta_links
-        : [{ label: '', url: '' }]
+        : [{ label: '', url: '', color: 'auto' }]
     );
   } else {
     editIdEl.value = '';
     if (headingEl) headingEl.textContent = 'Add Reel or Club Ad';
     if (submitBtn) submitBtn.textContent = 'Publish Reel';
     setReelModalTypeUI('video');
-    renderReelCtaInputs([{ label: '', url: '' }]);
+    renderReelCtaInputs([{ label: '', url: '', color: 'auto' }]);
   }
 
   openModal('modal-reel-create');
@@ -414,6 +588,7 @@ async function handleReelCreateSubmit(event) {
   const description = document.getElementById('reel-desc-input').value.trim();
 
   let youtubeId = 'AD';
+  let youtubeUrl = null;
   let imageUrl = null;
   let ctaLinks = [];
 
@@ -424,11 +599,22 @@ async function handleReelCreateSubmit(event) {
       showToast('Enter a valid YouTube Shorts URL or 11-character Video ID.', 'error');
       return;
     }
+    youtubeUrl = `https://www.youtube.com/shorts/${youtubeId}`;
   } else {
     const rawImg = document.getElementById('reel-ad-image-input').value.trim();
-    imageUrl = resolvePosterImageUrl(rawImg);
-    if (!imageUrl) {
-      showToast('Enter a valid Poster Image URL or Google Drive link.', 'error');
+    const rawYt = document.getElementById('reel-yt-input').value.trim();
+    imageUrl = rawImg ? resolvePosterImageUrl(rawImg) : null;
+    if (rawYt) {
+      const extracted = extractYouTubeId(rawYt);
+      if (!extracted) {
+        showToast('Optional YouTube link is invalid.', 'error');
+        return;
+      }
+      youtubeId = extracted;
+      youtubeUrl = `https://www.youtube.com/shorts/${extracted}`;
+    }
+    if (!imageUrl && !youtubeUrl) {
+      showToast('Upload a Club Poster Image OR enter an optional YouTube link.', 'error');
       return;
     }
     const rawCtas = collectReelCtaInputs();
@@ -439,7 +625,7 @@ async function handleReelCreateSubmit(event) {
         showToast('Every CTA URL must start with https:// or http://.', 'error');
         return;
       }
-      ctaLinks.push({ label: row.label || 'Open Link', url: safe });
+      ctaLinks.push({ label: row.label || 'Learn More', url: safe, color: row.color || 'auto' });
     }
   }
 
@@ -449,6 +635,7 @@ async function handleReelCreateSubmit(event) {
       title,
       subject_tag: subjectTag,
       youtube_id: youtubeId,
+      youtube_url: youtubeUrl,
       item_type: itemType,
       image_url: imageUrl,
       description,
@@ -468,6 +655,7 @@ async function handleReelCreateSubmit(event) {
       writeReelExtrasFallback(savedId, {
         item_type: itemType,
         image_url: imageUrl,
+        youtube_url: youtubeUrl,
         description,
         cta_links: ctaLinks
       });
@@ -487,7 +675,7 @@ async function handleReelCreateSubmit(event) {
 
 export function openLiveUpdateModal() {
   if (!isLevel2Unlocked()) {
-    showToast('Unlock Level 2 mode first to post a live lecture update.', 'error');
+    showToast('Unlock Amātya mode first to post a live lecture update.', 'error');
     return;
   }
   const form = document.getElementById('form-live-update');
@@ -544,7 +732,7 @@ async function handleLiveUpdateSubmit(event) {
 
 export function openStoryCreateModal(existingStory = null) {
   if (!isLevel2Unlocked() || !hasAuthorityFlag('can_story')) {
-    showToast('Unlock Level 2 with Story permission to post or edit stories.', 'error');
+    showToast('Unlock Amātya with Story permission to post or edit stories.', 'error');
     return;
   }
 
@@ -970,7 +1158,7 @@ function renderAdminList() {
       subtitleEl.textContent = 'Manage Faculty Directory, Sem Plan PDF, Formats & Search Filters';
     } else {
       subtitleEl.textContent = isCR
-        ? 'Authority Level 3: Approve students, assign roles, flags & custom post'
+        ? 'Mūla-Tantra: Approve Sabhya, assign Amātya roles, flags & custom post'
         : 'View-only Directory';
     }
   }
@@ -1075,13 +1263,13 @@ function renderAdminList() {
           ${
             showAuthControls
               ? `<div class="card-box" style="margin-top: 8px; padding: 10px;" data-perms-box="${escapeHtml(member.id)}">
-                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Authority Level 2 Flags &amp; Allowed Batches</div>
+                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Amātya Flags &amp; Allowed Batches</div>
                   <div class="flag-grid">
                     <label class="flag-chip"><input type="checkbox" data-flag="can_post" ${member.can_post !== false ? 'checked' : ''}/> Post</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_story" ${member.can_story !== false ? 'checked' : ''}/> Story</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_reel" ${member.can_reel !== false ? 'checked' : ''}/> Reel</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_moderate" ${member.can_moderate !== false ? 'checked' : ''}/> Mod</label>
-                    <label class="flag-chip"><input type="checkbox" data-flag="can_attendance" ${member.can_attendance ? 'checked' : ''}/> Attend</label>
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_attendance" ${member.can_attendance ? 'checked' : ''}/> Upasthiti</label>
                   </div>
                   <div class="flag-grid" style="margin-top: 6px;">
                     ${['ALL', 'B1', 'B2', 'B3']
@@ -1373,7 +1561,7 @@ async function handleSemesterRenameSubmit(event) {
       throw new Error(data.error);
     }
     if (data === false) {
-      throw new Error('Incorrect Authority Level 3 password or rename failed.');
+      throw new Error('Incorrect Mūla-Tantra password or rename failed.');
     }
 
     clearLocalSemesterOverlay();
@@ -1438,7 +1626,7 @@ async function handleSemesterDeleteSubmit(event) {
       throw new Error(data.error);
     }
     if (data === false) {
-      throw new Error('Incorrect Authority Level 3 password or deletion denied.');
+      throw new Error('Incorrect Mūla-Tantra password or deletion denied.');
     }
 
     clearLocalSemesterOverlay();
@@ -1585,6 +1773,42 @@ function renderAdminResourcesPanel() {
           showToast('Format removed.', 'info');
         } catch (err) {
           showToast(err.message || 'Failed to remove format.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
+
+  const notesListEl = document.getElementById('admin-notes-list');
+  const notes = Array.isArray(cfg.study_notes_links) ? cfg.study_notes_links : [];
+  if (notesListEl) {
+    notesListEl.innerHTML = notes.length
+      ? notes
+          .map(
+            (n, idx) => `
+          <div class="result-link-card">
+            <div class="result-link-main">
+              <div class="result-link-title">${escapeHtml(n.title)}</div>
+              <div class="post-subline">${escapeHtml(n.subject || 'Study Material')} · @vit.edu Drive</div>
+            </div>
+            <button type="button" class="btn btn-danger btn-xs" data-remove-study-note="${idx}">Remove</button>
+          </div>
+        `
+          )
+          .join('')
+      : `<div class="muted-text" style="font-size:12px;">No study notes added yet.</div>`;
+
+    notesListEl.querySelectorAll('[data-remove-study-note]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const next = notes.filter((_, i) => i !== Number(btn.dataset.removeStudyNote));
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ study_notes_links: next });
+          renderAdminResourcesPanel();
+          showToast('Study note removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Failed to remove note.', 'error');
         } finally {
           setLoading(false);
         }
@@ -2173,7 +2397,7 @@ async function handleArchiveCurrentSemester() {
 
 export async function openAdminModal(initialTab = 'pending') {
   if (!isLevel3Unlocked()) {
-    showToast('Unlock Authority Level 3 first.', 'error');
+    showToast('Unlock Mūla-Tantra first.', 'error');
     return;
   }
 
@@ -2502,6 +2726,32 @@ export function initAdminModule() {
     }
   });
 
+  document.getElementById('form-add-study-note')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel3Unlocked()) return;
+    const title = document.getElementById('note-title')?.value.trim() || '';
+    const subject = document.getElementById('note-subject')?.value.trim() || 'Study Material';
+    const url = sanitizeExternalUrl(document.getElementById('note-url')?.value.trim() || '');
+    if (!title || !url) {
+      showToast('Enter a valid note title and Drive URL.', 'error');
+      return;
+    }
+
+    const current = Array.isArray(appState.appConfig?.study_notes_links) ? appState.appConfig.study_notes_links : [];
+    const next = [...current, { id: String(Date.now()), title, subject, url }];
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ study_notes_links: next });
+      document.getElementById('form-add-study-note')?.reset();
+      renderAdminResourcesPanel();
+      showToast('Study note added!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not add study note.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
   document.getElementById('form-add-search-filter')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!isLevel3Unlocked()) return;
@@ -2551,6 +2801,28 @@ export function initAdminModule() {
   document.getElementById('btn-export-tracker-csv')?.addEventListener('click', handleExportTrackerCsv);
   document.getElementById('btn-archive-semester')?.addEventListener('click', handleArchiveCurrentSemester);
 
+  const shareFileInput = document.getElementById('create-share-file-input');
+  document.getElementById('btn-create-attach-file')?.addEventListener('click', () => {
+    shareFileInput?.click();
+  });
+  shareFileInput?.addEventListener('change', async (event) => {
+    const file = event.target?.files?.[0];
+    if (file) {
+      await handleShareFileUploadToForm(file, { fillTitleIfEmpty: true });
+    }
+  });
+
+  const reelPosterInput = document.getElementById('reel-poster-file-input');
+  document.getElementById('btn-reel-upload-poster')?.addEventListener('click', () => {
+    reelPosterInput?.click();
+  });
+  reelPosterInput?.addEventListener('change', async (event) => {
+    const file = event.target?.files?.[0];
+    if (file) {
+      await handleReelPosterFileUpload(file);
+    }
+  });
+
   document.getElementById('admin-attendance-lock-toggle')?.addEventListener('change', async (event) => {
     if (!isLevel3Unlocked()) return;
     const locked = Boolean(event.target.checked);
@@ -2558,11 +2830,11 @@ export function initAdminModule() {
     try {
       await saveAppConfigFields({ attendance_locked_by_cr: locked });
       showToast(
-        locked ? 'Authority Level 2 attendance access blocked.' : 'Authority Level 2 attendance access enabled.',
+        locked ? 'Amātya Upasthiti access locked.' : 'Amātya Upasthiti access enabled.',
         locked ? 'info' : 'success'
       );
     } catch (err) {
-      showToast(err.message || 'Could not update attendance lock.', 'error');
+      showToast(err.message || 'Could not update Upasthiti lock.', 'error');
     } finally {
       setLoading(false);
     }

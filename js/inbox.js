@@ -44,7 +44,8 @@ let inboxMode = 'authority'; // 'authority' | 'student'
 let selectedTtBatch = 'B1';
 let selectedTtDay = getDefaultWeekday();
 let profileSubTab = 'timetable'; // 'timetable' | 'saved'
-let activeChatResourceTab = ''; // '' | 'faculty' | 'sem_plan' | 'formats'
+let activeChatResourceTab = ''; // '' | 'faculty' | 'formats' | 'notes'
+let activeDrawerTab = 'timeline'; // 'timeline' | 'exam' | 'result'
 let cachedMyTasks = [];
 let cachedAuthorityTasks = [];
 let activeDmRole = null; // 'CR' | 'ACR' | 'BR'
@@ -374,12 +375,18 @@ function updateInboxModeUI() {
 
 function renderChatSemesterControls() {
   const selectEl = document.getElementById('chat-semester-select');
+  const labelEl = document.getElementById('chat-semester-label');
+  const dropdownEl = document.getElementById('chat-semester-dropdown');
   const readonlyBanner = document.getElementById('chat-readonly-banner');
 
   const active = getActiveSemesterLabel();
   const viewing = getViewingSemesterLabel();
   const semesters = getAvailableSemesters();
   const readOnly = isViewingReadOnlySemester();
+
+  if (labelEl) {
+    labelEl.textContent = viewing === active ? viewing : `${viewing} (Archive)`;
+  }
 
   if (selectEl) {
     selectEl.innerHTML = semesters
@@ -388,6 +395,33 @@ function renderChatSemesterControls() {
         return `<option value="${escapeHtml(sem)}" ${sem === viewing ? 'selected' : ''}>${escapeHtml(sem + suffix)}</option>`;
       })
       .join('');
+  }
+
+  if (dropdownEl) {
+    dropdownEl.innerHTML = semesters
+      .map((sem) => {
+        const suffix = sem === active ? ' (Active)' : ' (Archive)';
+        return `<button type="button" class="chat-semester-option ${sem === viewing ? 'active' : ''}" data-sem-choice="${escapeHtml(sem)}">${escapeHtml(sem + suffix)}</button>`;
+      })
+      .join('');
+
+    dropdownEl.querySelectorAll('[data-sem-choice]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const chosen = btn.dataset.semChoice;
+        dropdownEl.classList.add('hidden');
+        document.getElementById('chat-semester-trigger')?.setAttribute('aria-expanded', 'false');
+        if (!chosen || chosen === getViewingSemesterLabel()) return;
+        setViewingSemesterLabel(chosen);
+        appState.loadedTabs.clear();
+        renderChatSemesterControls();
+        if (isViewingReadOnlySemester()) {
+          showToast(`Switched to read-only archive (${chosen}).`, 'info');
+        } else {
+          showToast(`Back on active semester (${chosen}).`, 'success');
+        }
+        await loadInboxTab();
+      });
+    });
   }
 
   readonlyBanner?.classList.toggle('hidden', !readOnly);
@@ -400,16 +434,9 @@ function renderChatResourceResults() {
 
   const q = (searchInput?.value || '').trim().toLowerCase();
   const cfg = appState.appConfig || {};
-  const selectedSem = getViewingSemesterLabel();
   const faculty = Array.isArray(cfg.faculty_directory) ? cfg.faculty_directory : [];
   const formats = Array.isArray(cfg.format_links) ? cfg.format_links : [];
-
-  const docsMap = cfg.semester_documents && typeof cfg.semester_documents === 'object' ? cfg.semester_documents : {};
-  let semDocs = Array.isArray(docsMap[selectedSem]) ? docsMap[selectedSem] : [];
-  const legacyPlanUrl = sanitizeExternalUrl(cfg.semester_plan_url);
-  if (!semDocs.length && legacyPlanUrl) {
-    semDocs = [{ id: 'legacy', title: 'Semester Plan & Timetable PDF', url: legacyPlanUrl }];
-  }
+  const customNotes = Array.isArray(cfg.study_notes_links) ? cfg.study_notes_links : [];
 
   document.querySelectorAll('#chat-resource-chips [data-chat-res]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.chatRes === activeChatResourceTab);
@@ -422,29 +449,6 @@ function renderChatResourceResults() {
   }
 
   const cards = [];
-
-  if (!activeChatResourceTab || activeChatResourceTab === 'sem_plan') {
-    const matchedDocs = semDocs.filter((doc) => {
-      if (!q) return true;
-      return `${doc.title || ''} semester plan assessment exam timetable pdf ${selectedSem}`.toLowerCase().includes(q);
-    });
-    matchedDocs.forEach((doc) => {
-      const safe = sanitizeExternalUrl(doc.url);
-      if (!safe) return;
-      cards.push(`
-        <div class="result-link-card">
-          <div class="result-link-main">
-            <div class="result-link-title">${escapeHtml(doc.title)}</div>
-            <div class="post-subline">${escapeHtml(selectedSem)} · Drive Link</div>
-          </div>
-          <a class="btn btn-primary btn-xs" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>
-        </div>
-      `);
-    });
-    if (activeChatResourceTab === 'sem_plan' && matchedDocs.length === 0) {
-      cards.push(`<div class="muted-text" style="font-size:12px;">No Drive files uploaded for ${escapeHtml(selectedSem)} yet.</div>`);
-    }
-  }
 
   if (!activeChatResourceTab || activeChatResourceTab === 'faculty') {
     const matchedFaculty = faculty.filter((f) => {
@@ -492,28 +496,48 @@ function renderChatResourceResults() {
     }
   }
 
-  if (!activeChatResourceTab && q) {
+  if (!activeChatResourceTab || activeChatResourceTab === 'notes') {
     const activePosts = getCachedPostsForSearch();
-    activePosts
-      .filter((p) => `${p.title || ''} ${p.body || ''} ${p.subject_tag || ''}`.toLowerCase().includes(q))
-      .slice(0, 5)
-      .forEach((p) => {
-        const link = sanitizeExternalUrl(p.cta_url) || sanitizeExternalUrl(p.drive_url);
-        cards.push(`
-          <div class="result-link-card">
-            <div class="result-link-main">
-              <div class="result-link-title">${escapeHtml(p.title || 'Post')}</div>
-              <div class="post-subline">Post · #${escapeHtml(p.subject_tag || 'General')}</div>
-            </div>
-            ${link ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>` : ''}
+    const postDriveNotes = activePosts
+      .filter((p) => sanitizeExternalUrl(p.drive_url))
+      .map((p) => ({
+        title: p.title || 'Study Note',
+        subject: p.subject_tag || 'Study Material',
+        url: sanitizeExternalUrl(p.drive_url)
+      }));
+    const allNotes = [
+      ...customNotes.map((n) => ({
+        title: n.title || 'Study Material',
+        subject: n.subject || 'Notes',
+        url: sanitizeExternalUrl(n.url)
+      })),
+      ...postDriveNotes
+    ].filter((n) => n.url);
+
+    const matchedNotes = allNotes.filter((n) => {
+      if (!q) return true;
+      return `${n.title} ${n.subject} notes study material drive`.toLowerCase().includes(q);
+    });
+
+    matchedNotes.forEach((n) => {
+      cards.push(`
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(n.title)}</div>
+            <div class="post-subline">Notes · #${escapeHtml(n.subject)} · @vit.edu Drive</div>
           </div>
-        `);
-      });
+          <a class="btn btn-primary btn-xs" href="${escapeHtml(n.url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>
+        </div>
+      `);
+    });
+    if (activeChatResourceTab === 'notes' && matchedNotes.length === 0) {
+      cards.push(`<div class="muted-text" style="font-size:12px;">No notes or study material Drive links found.</div>`);
+    }
   }
 
   const finalHtml = cards.filter(Boolean).join('');
   resultsEl.classList.remove('hidden');
-  resultsEl.innerHTML = finalHtml || `<div class="muted-text" style="font-size:12px;">No matching faculty, formats, or posts.</div>`;
+  resultsEl.innerHTML = finalHtml || `<div class="muted-text" style="font-size:12px;">No matching faculty, formats, or notes.</div>`;
 }
 
 export async function loadInboxTab() {
@@ -902,6 +926,10 @@ function downloadCsvFile(filename, headers, rows) {
 
 async function handleExportDirectoryCsv() {
   if (!supabase) return;
+  if (!isLevel2Unlocked()) {
+    showToast('Student directory export is restricted to Amātya and Mūla-Tantra.', 'error');
+    return;
+  }
   setLoading(true);
   try {
     const profilesMap = await loadProfilesCache(true);
@@ -974,7 +1002,7 @@ async function handleExportPollsCsv() {
         conf === 'authorities'
           ? isLevel2Unlocked()
           : conf === 'cr_only'
-          ? isLevel2Unlocked() && appState.profile?.role === 'CR'
+          ? isLevel3Unlocked()
           : false;
       const total = totalByPost[post.id] || 0;
 
@@ -1020,6 +1048,191 @@ async function handleExportPollsCsv() {
   }
 }
 
+function inferSemesterDocCategory(doc) {
+  if (doc?.category === 'exam') return 'exam';
+  if (doc?.category === 'timeline') return 'timeline';
+  const titleLower = String(doc?.title || '').toLowerCase();
+  if (/(exam|cia|assessment|test guideline|midsem|endsem)/i.test(titleLower)) {
+    return 'exam';
+  }
+  return 'timeline';
+}
+
+function getSemesterDocsForDrawer(category) {
+  const activeSem = getViewingSemesterLabel();
+  const docsMap =
+    appState.appConfig?.semester_documents && typeof appState.appConfig.semester_documents === 'object'
+      ? appState.appConfig.semester_documents
+      : {};
+  let list = Array.isArray(docsMap[activeSem]) ? [...docsMap[activeSem]] : [];
+  const legacyPlan = sanitizeExternalUrl(appState.appConfig?.semester_plan_url);
+  if (!list.length && legacyPlan) {
+    list = [{ id: 'legacy', title: 'Semester Plan & Timetable PDF', url: legacyPlan, category: 'timeline' }];
+  }
+  return list
+    .map((item, rawIndex) => ({ item, rawIndex, cat: inferSemesterDocCategory(item) }))
+    .filter((entry) => entry.cat === category);
+}
+
+function renderSemesterDocCategoryList(category, listElId, toggleBtnId, formElId) {
+  const listEl = document.getElementById(listElId);
+  const toggleBtn = document.getElementById(toggleBtnId);
+  const formEl = document.getElementById(formElId);
+  if (!listEl) return;
+
+  const canManage = isLevel2Unlocked();
+  const activeSem = getViewingSemesterLabel();
+  toggleBtn?.classList.toggle('hidden', !canManage);
+  if (!canManage) formEl?.classList.add('hidden');
+
+  const items = getSemesterDocsForDrawer(category);
+  if (!items.length) {
+    listEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">No ${category === 'exam' ? 'Exam' : 'Timeline'} links yet</div>
+        <p>${canManage ? 'Click + Add Link above to add Drive links for ' + escapeHtml(activeSem) + '.' : 'Links added by Amātya or Mūla-Tantra will appear here.'}</p>
+      </div>
+    `;
+    return;
+  }
+
+  listEl.innerHTML = items
+    .map(({ item, rawIndex }) => {
+      const safeUrl = sanitizeExternalUrl(item?.url);
+      return `
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(item?.title || 'Document')}</div>
+            <div class="post-subline">${escapeHtml(activeSem)} · Google Drive</div>
+          </div>
+          <div class="result-link-actions">
+            ${
+              safeUrl
+                ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>`
+                : ''
+            }
+            ${
+              canManage && item.id !== 'legacy'
+                ? `<button type="button" class="btn btn-danger btn-xs" data-remove-drawer-doc="${rawIndex}">Delete</button>`
+                : ''
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  if (canManage) {
+    listEl.querySelectorAll('[data-remove-drawer-doc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.dataset.removeDrawerDoc);
+        const docsMap = { ...(appState.appConfig?.semester_documents || {}) };
+        const semList = Array.isArray(docsMap[activeSem]) ? [...docsMap[activeSem]] : [];
+        semList.splice(idx, 1);
+        docsMap[activeSem] = semList;
+
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ semester_documents: docsMap });
+          renderProfileDrawerContent();
+          showToast('Document link removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Could not remove link.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
+}
+
+async function renderDrawerPollResults() {
+  const listEl = document.getElementById('drawer-poll-results-list');
+  if (!listEl || !supabase) return;
+
+  try {
+    const activeSem = getViewingSemesterLabel();
+    const [postsRes, optsRes, votesRes, profilesMap] = await Promise.all([
+      supabase.from('posts').select('*').eq('is_archived', false).order('created_at', { ascending: false }),
+      supabase.from('poll_options').select('*').order('position', { ascending: true }),
+      supabase.from('poll_votes').select('*'),
+      loadProfilesCache()
+    ]);
+
+    if (postsRes.error || optsRes.error || votesRes.error) return;
+
+    const optsByPost = {};
+    (optsRes.data || []).forEach((o) => {
+      if (!optsByPost[o.post_id]) optsByPost[o.post_id] = [];
+      optsByPost[o.post_id].push(o);
+    });
+    const votesByOpt = {};
+    const totalByPost = {};
+    (votesRes.data || []).forEach((v) => {
+      if (!votesByOpt[v.option_id]) votesByOpt[v.option_id] = [];
+      votesByOpt[v.option_id].push(v);
+      totalByPost[v.post_id] = (totalByPost[v.post_id] || 0) + 1;
+    });
+
+    const pollPosts = (postsRes.data || []).filter(
+      (p) => (optsByPost[p.id] || []).length > 0 && (!p.semester || p.semester === activeSem)
+    );
+
+    if (!pollPosts.length) {
+      listEl.innerHTML = `<div class="muted-text" style="font-size:12px;">No active poll results for ${escapeHtml(activeSem)}.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = pollPosts
+      .map((post) => {
+        const opts = optsByPost[post.id] || [];
+        const total = totalByPost[post.id] || 0;
+        const conf =
+          post.poll_options && !Array.isArray(post.poll_options)
+            ? post.poll_options.confidentiality || 'authorities'
+            : 'authorities';
+        const showVoters =
+          conf === 'authorities'
+            ? isLevel2Unlocked()
+            : conf === 'cr_only'
+            ? isLevel3Unlocked()
+            : false;
+
+        return `
+          <div class="voters-group-card">
+            <div class="voters-group-title">
+              <span>${escapeHtml(post.title || 'Poll')}</span>
+              <span class="pill-badge pill-accent">${total} votes</span>
+            </div>
+            ${opts
+              .map((opt) => {
+                const optVotes = votesByOpt[opt.id] || [];
+                const pct = total > 0 ? Math.round((optVotes.length / total) * 100) : 0;
+                const voterChips = showVoters && optVotes.length
+                  ? `<div class="post-subline" style="margin-top:2px;">${optVotes
+                      .map((v) => escapeHtml(profilesMap[v.user_id]?.full_name || 'Student'))
+                      .join(', ')}</div>`
+                  : '';
+                return `
+                  <div class="voters-row" style="flex-direction:column; align-items:stretch;">
+                    <div style="display:flex; justify-content:space-between; gap:8px;">
+                      <span>${escapeHtml(opt.option_text)}</span>
+                      <strong>${optVotes.length} (${pct}%)</strong>
+                    </div>
+                    ${voterChips}
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      })
+      .join('');
+  } catch {
+    // Non-fatal
+  }
+}
+
 function renderTestResultLinks() {
   const listEl = document.getElementById('test-result-links-list');
   const addToggleBtn = document.getElementById('btn-toggle-add-result-link');
@@ -1038,7 +1251,7 @@ function renderTestResultLinks() {
     listEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-title">No test result links yet</div>
-        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by CR will appear here.'}</p>
+        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by Mūla-Tantra will appear here.'}</p>
       </div>
     `;
     return;
@@ -1090,14 +1303,43 @@ function renderTestResultLinks() {
   }
 }
 
+function updateProfileDrawerTabsUI() {
+  document.querySelectorAll('#profile-drawer-tabs [data-drawer-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.drawerTab === activeDrawerTab);
+  });
+  document.getElementById('drawer-panel-timeline')?.classList.toggle('hidden', activeDrawerTab !== 'timeline');
+  document.getElementById('drawer-panel-exam')?.classList.toggle('hidden', activeDrawerTab !== 'exam');
+  document.getElementById('drawer-panel-result')?.classList.toggle('hidden', activeDrawerTab !== 'result');
+}
+
+function renderProfileDrawerContent() {
+  const semLabelEl = document.getElementById('profile-menu-sem-label');
+  if (semLabelEl) semLabelEl.textContent = `${getViewingSemesterLabel()} · Timeline, Exam & Results`;
+
+  updateProfileDrawerTabsUI();
+
+  // Directory CSV export strictly restricted to Amātya / Mūla-Tantra
+  const dirBox = document.getElementById('drawer-directory-export-box');
+  if (dirBox) dirBox.classList.toggle('hidden', !isLevel2Unlocked());
+
+  renderSemesterDocCategoryList('timeline', 'drawer-timeline-list', 'btn-toggle-add-timeline-doc', 'form-add-timeline-doc');
+  renderSemesterDocCategoryList('exam', 'drawer-exam-list', 'btn-toggle-add-exam-doc', 'form-add-exam-doc');
+  renderTestResultLinks();
+  if (activeDrawerTab === 'result') {
+    renderDrawerPollResults();
+  }
+}
+
 async function openProfileMenuModal() {
+  activeDrawerTab = 'timeline';
   openModal('modal-profile-menu');
+  renderProfileDrawerContent();
   try {
     await loadAppConfigCache(true);
   } catch (err) {
     console.warn('Could not refresh app_config:', err);
   }
-  renderTestResultLinks();
+  renderProfileDrawerContent();
 }
 
 export async function openProfileSavedTab() {
@@ -1124,7 +1366,7 @@ export async function loadProfileTab() {
 
   if (tier2Btn) {
     tier2Btn.classList.toggle('hidden', !eligible2);
-    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Authority Access';
+    tier2Btn.title = unlocked2 ? 'Return to Sabhya View' : 'Amātya Access';
   }
   if (tierPill) {
     tierPill.classList.add('hidden');
@@ -1158,17 +1400,64 @@ function updateProfileSubTabUI() {
 export function initInboxAndProfileModule() {
   document.getElementById('form-dm-chat')?.addEventListener('submit', handleDmChatSubmit);
 
-  document.getElementById('chat-semester-select')?.addEventListener('change', async (event) => {
-    const chosen = event.target.value;
-    setViewingSemesterLabel(chosen);
-    appState.loadedTabs.clear();
-    renderChatSemesterControls();
-    if (isViewingReadOnlySemester()) {
-      showToast(`Switched to read-only archive (${chosen}).`, 'info');
-    } else {
-      showToast(`Back on active semester (${chosen}).`, 'success');
+  // Stealth Mūla-Tantra trigger: 2-second long press on Chat semester header (with short-tap dropdown)
+  const semTrigger = document.getElementById('chat-semester-trigger');
+  const semDropdown = document.getElementById('chat-semester-dropdown');
+  let stealthHoldTimer = null;
+  let suppressNextSemClick = false;
+
+  const cancelStealthHold = () => {
+    if (stealthHoldTimer !== null) {
+      clearTimeout(stealthHoldTimer);
+      stealthHoldTimer = null;
     }
-    await loadInboxTab();
+  };
+
+  if (semTrigger) {
+    semTrigger.addEventListener('pointerdown', (event) => {
+      if (event.button && event.button !== 0) return;
+      suppressNextSemClick = false;
+      cancelStealthHold();
+      stealthHoldTimer = setTimeout(() => {
+        stealthHoldTimer = null;
+        suppressNextSemClick = true;
+        semDropdown?.classList.add('hidden');
+        semTrigger.setAttribute('aria-expanded', 'false');
+        if (navigator.vibrate) navigator.vibrate(25);
+        if (appState.profile?.role === 'CR') {
+          if (isLevel3Unlocked()) {
+            openAdminModal();
+          } else {
+            openTierUnlockModal(3);
+          }
+        }
+      }, 2000);
+    });
+
+    semTrigger.addEventListener('pointerup', cancelStealthHold);
+    semTrigger.addEventListener('pointercancel', cancelStealthHold);
+    semTrigger.addEventListener('pointerleave', cancelStealthHold);
+    semTrigger.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    semTrigger.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (suppressNextSemClick) {
+        suppressNextSemClick = false;
+        return;
+      }
+      const nextOpen = semDropdown?.classList.contains('hidden');
+      semDropdown?.classList.toggle('hidden', !nextOpen);
+      semTrigger.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    if (semDropdown && !semDropdown.classList.contains('hidden')) {
+      if (!event.target.closest('.chat-semester-wrap')) {
+        semDropdown.classList.add('hidden');
+        semTrigger?.setAttribute('aria-expanded', 'false');
+      }
+    }
   });
 
   document.getElementById('chat-resource-search')?.addEventListener('input', renderChatResourceResults);
@@ -1237,13 +1526,56 @@ export function initInboxAndProfileModule() {
   document.getElementById('profile-tier-pill')?.addEventListener('click', lockToLevel1);
   document.getElementById('btn-profile-logout-top')?.addEventListener('click', handleLogout);
   document.getElementById('btn-profile-menu')?.addEventListener('click', openProfileMenuModal);
-  document.getElementById('btn-chat-level3-unlock')?.addEventListener('click', () => {
-    if (isLevel3Unlocked()) {
-      openAdminModal();
-    } else {
-      openTierUnlockModal(3);
-    }
+
+  document.querySelectorAll('#profile-drawer-tabs [data-drawer-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeDrawerTab = btn.dataset.drawerTab || 'timeline';
+      renderProfileDrawerContent();
+    });
   });
+
+  const wireDrawerDocForm = (category, toggleBtnId, cancelBtnId, formId, titleInputId, urlInputId) => {
+    document.getElementById(toggleBtnId)?.addEventListener('click', () => {
+      document.getElementById(formId)?.classList.remove('hidden');
+    });
+    document.getElementById(cancelBtnId)?.addEventListener('click', () => {
+      document.getElementById(formId)?.classList.add('hidden');
+    });
+    document.getElementById(formId)?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!isLevel2Unlocked()) {
+        showToast('Unlock Amātya access first.', 'error');
+        return;
+      }
+      const title = document.getElementById(titleInputId)?.value.trim() || '';
+      const url = sanitizeExternalUrl(document.getElementById(urlInputId)?.value.trim() || '');
+      if (!title || !url) {
+        showToast('Enter a valid title and Google Drive URL.', 'error');
+        return;
+      }
+      const activeSem = getViewingSemesterLabel();
+      const docsMap = { ...(appState.appConfig?.semester_documents || {}) };
+      const semList = Array.isArray(docsMap[activeSem]) ? [...docsMap[activeSem]] : [];
+      semList.push({ id: String(Date.now()), title, url, category, added_at: new Date().toISOString() });
+      docsMap[activeSem] = semList;
+
+      setLoading(true);
+      try {
+        await saveAppConfigFields({ semester_documents: docsMap });
+        document.getElementById(formId)?.reset();
+        document.getElementById(formId)?.classList.add('hidden');
+        renderProfileDrawerContent();
+        showToast(`${category === 'exam' ? 'Exam' : 'Timeline'} Drive link added!`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Could not save document link.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    });
+  };
+
+  wireDrawerDocForm('timeline', 'btn-toggle-add-timeline-doc', 'btn-cancel-timeline-doc', 'form-add-timeline-doc', 'timeline-doc-title', 'timeline-doc-url');
+  wireDrawerDocForm('exam', 'btn-toggle-add-exam-doc', 'btn-cancel-exam-doc', 'form-add-exam-doc', 'exam-doc-title', 'exam-doc-url');
 
   document.getElementById('btn-export-directory-csv')?.addEventListener('click', handleExportDirectoryCsv);
   document.getElementById('btn-export-polls-csv')?.addEventListener('click', handleExportPollsCsv);
@@ -1257,7 +1589,7 @@ export function initInboxAndProfileModule() {
   document.getElementById('form-add-result-link')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!isLevel3Unlocked()) {
-      showToast('Unlock Level 3 first to add test result links.', 'error');
+      showToast('Unlock Mūla-Tantra first to add test result links.', 'error');
       return;
     }
     const title = document.getElementById('result-link-title')?.value.trim() || '';

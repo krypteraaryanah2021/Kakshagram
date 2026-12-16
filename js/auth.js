@@ -23,8 +23,21 @@ import {
 } from './config.js';
 import { initFeedModule, loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
 import { initInboxAndProfileModule, loadInboxTab, loadProfileTab } from './inbox.js';
-import { initAdminModule, openAdminModal, openCreateModal, refreshPendingApprovalBadge } from './admin.js';
+import {
+  initAdminModule,
+  openAdminModal,
+  openCreateModal,
+  openCreateModalWithShare,
+  refreshPendingApprovalBadge
+} from './admin.js';
 import { initAttendanceModule, openAttendancePortal } from './attendance.js';
+import {
+  cleanShareUrlQuery,
+  clearPendingShareAfterUnlock,
+  consumePendingSharePayload,
+  getPendingShareAfterUnlock,
+  setPendingShareAfterUnlock
+} from './share.js';
 
 const VIEWS = ['view-login', 'view-onboarding', 'view-pending', 'view-app'];
 
@@ -289,16 +302,11 @@ function syncTierControlsVisibility() {
 
   if (tier2Btn) {
     tier2Btn.classList.toggle('hidden', !eligible2);
-    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Authority Access';
+    tier2Btn.title = unlocked2 ? 'Return to Sabhya View' : 'Amātya Access';
   }
 
   if (tierPill) {
     tierPill.classList.add('hidden');
-  }
-
-  if (chatTier3Btn) {
-    chatTier3Btn.classList.toggle('hidden', appState.profile?.role !== 'CR');
-    chatTier3Btn.title = unlocked3 ? 'Open Authority Level 3' : 'Unlock Authority Level 3';
   }
 
   const reelsCreateBtn = document.getElementById('btn-reels-create');
@@ -315,19 +323,19 @@ function syncTierControlsVisibility() {
 export async function lockToLevel1() {
   setStoredAccessTier(1);
   await refreshAccessLevelUI();
-  showToast('Locked to Level 1 (Student View).', 'info');
+  showToast('Returned to Sabhya (Student) View.', 'info');
 }
 
 export function openTierUnlockModal(targetTier = 2) {
   if (!appState.profile) return;
 
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Authority Level 2 is restricted to active CR, ACR, BR, or designated custom authorities.', 'error');
+    showToast('Amātya access is restricted to active CR, ACR, BR, or designated helpers.', 'error');
     return;
   }
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Authority Level 3 is restricted to CR.', 'error');
+    showToast('Mūla-Tantra is restricted to CR.', 'error');
     return;
   }
 
@@ -338,7 +346,7 @@ export function openTierUnlockModal(targetTier = 2) {
 
   if (targetInput) targetInput.value = String(targetTier);
   if (titleEl) {
-    titleEl.textContent = targetTier === 3 ? 'Authority Level 3' : 'Authority Level 2';
+    titleEl.textContent = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
   }
   if (subEl) {
     subEl.textContent = 'Enter authority password';
@@ -357,11 +365,11 @@ async function handleTierAuthSubmit(event) {
   const password = document.getElementById('tier-auth-password')?.value || '';
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Authority Level 3 is restricted to CR.', 'error');
+    showToast('Mūla-Tantra is restricted to CR.', 'error');
     return;
   }
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Your account is not eligible for Authority Level 2.', 'error');
+    showToast('Your account is not eligible for Amātya access.', 'error');
     return;
   }
 
@@ -381,10 +389,21 @@ async function handleTierAuthSubmit(event) {
     setStoredAccessTier(targetTier);
     closeModal('modal-tier-auth');
     await refreshAccessLevelUI();
-    showToast(`Authority Level ${targetTier} unlocked for this session.`, 'success');
+    const tierName = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
+    showToast(`${tierName} unlocked for this session.`, 'success');
 
     if (targetTier === 3) {
       await openAdminModal();
+    } else {
+      const pendingShare = getPendingShareAfterUnlock();
+      if (pendingShare) {
+        clearPendingShareAfterUnlock();
+        if (hasAuthorityFlag('can_post')) {
+          await openCreateModalWithShare(pendingShare);
+        } else {
+          showToast('You do not have permission to publish posts.', 'error');
+        }
+      }
     }
   } catch (err) {
     showToast(err.message || 'Password verification failed.', 'error');
@@ -413,7 +432,7 @@ function renderHeaderActions() {
   `;
 
   rightContainer.innerHTML = `
-    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Attendance Portal" aria-label="Attendance Portal">
+    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Upasthiti" aria-label="Upasthiti Attendance">
       <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
       <span id="admin-pending-dot" class="badge-dot hidden"></span>
     </button>
@@ -482,12 +501,21 @@ export async function switchTab(tabName) {
   }
 }
 
+function getLocalOnboardingFallbackKey(profileId) {
+  return `kakshagram_onboarding_done_${profileId}`;
+}
+
 function needsExtraOnboarding(profile) {
   if (!profile) return false;
-  if (!profile.onboarding_completed) return true;
-  if (!String(profile.mobile_no || '').trim()) return true;
-  if (!String(profile.personal_email || '').trim()) return true;
-  return false;
+  if (Boolean(profile.onboarding_completed)) return false;
+  try {
+    if (localStorage.getItem(getLocalOnboardingFallbackKey(profile.id)) === '1') {
+      return false;
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return true;
 }
 
 function checkAndPromptExtraOnboarding(profile) {
@@ -519,7 +547,7 @@ async function handleExtraOnboardingSubmit(event) {
 
   setLoading(true);
   try {
-    let payload = {
+    const payload = {
       mobile_no,
       mobile: mobile_no,
       personal_email,
@@ -529,12 +557,18 @@ async function handleExtraOnboardingSubmit(event) {
       onboarding_completed: true
     };
 
-    for (let attempt = 0; attempt < 5 && Object.keys(payload).length > 0; attempt += 1) {
+    let updatedRow = null;
+    for (let attempt = 0; attempt < 6 && Object.keys(payload).length > 0; attempt += 1) {
       const res = await supabase
         .from('profiles')
         .update(payload)
-        .eq('id', appState.profile.id);
-      if (!res.error) break;
+        .eq('id', appState.profile.id)
+        .select('*')
+        .single();
+      if (!res.error) {
+        updatedRow = res.data;
+        break;
+      }
       const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
       if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(payload, missingCol[1])) {
         delete payload[missingCol[1]];
@@ -543,7 +577,13 @@ async function handleExtraOnboardingSubmit(event) {
       throw res.error;
     }
 
-    Object.assign(appState.profile, {
+    try {
+      localStorage.setItem(getLocalOnboardingFallbackKey(appState.profile.id), '1');
+    } catch {
+      // Ignore storage error
+    }
+
+    Object.assign(appState.profile, updatedRow || {}, {
       mobile_no,
       mobile: mobile_no,
       personal_email,
@@ -565,6 +605,37 @@ async function handleExtraOnboardingSubmit(event) {
   }
 }
 
+async function handleIncomingWebShare() {
+  const urlMeta = cleanShareUrlQuery();
+  const payload = await consumePendingSharePayload();
+
+  if (!payload) {
+    if (urlMeta?.hadError) {
+      showToast('Could not read shared file. Open Create (+) to attach it directly.', 'error');
+    }
+    return;
+  }
+
+  if (!isLevel2Eligible(appState.profile, appState.appConfig)) {
+    showToast('Only class authorities can publish shared files.', 'error');
+    return;
+  }
+
+  if (!isLevel2Unlocked()) {
+    setPendingShareAfterUnlock(payload);
+    openTierUnlockModal(2);
+    showToast('Unlock Amātya access to publish your shared document.', 'info');
+    return;
+  }
+
+  if (!hasAuthorityFlag('can_post')) {
+    showToast('You do not have post publishing permission.', 'error');
+    return;
+  }
+
+  await openCreateModalWithShare(payload);
+}
+
 async function enterApprovedApp() {
   showView('view-app');
   renderHeaderActions();
@@ -573,6 +644,7 @@ async function enterApprovedApp() {
   await switchTab('home');
   await refreshPendingApprovalBadge();
   checkAndPromptExtraOnboarding(appState.profile);
+  await handleIncomingWebShare();
 }
 
 /* ==================== BOOTSTRAP ==================== */
