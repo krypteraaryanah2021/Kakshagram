@@ -393,29 +393,66 @@ async function attachProfiles(rows, fkField = null, forceRefresh = false) {
   return rows;
 }
 
-function getLiveLecturePillsHtml() {
+function findRepresentativeForNotes(preferredRole = 'BR', userId = null) {
+  const profiles = Object.values(appState.profilesById || {});
+  if (userId && appState.profilesById?.[userId]) {
+    return appState.profilesById[userId];
+  }
+  const myBatchId = appState.profile?.batch_id;
+  if (preferredRole === 'BR') {
+    const batchBr = profiles.find((p) => p.is_approved && p.role === 'BR' && p.batch_id === myBatchId);
+    if (batchBr) return batchBr;
+  }
+  return profiles.find((p) => p.is_approved && p.role === preferredRole) || profiles.find((p) => p.is_approved && p.role === 'CR') || null;
+}
+
+function getLiveLectureNotesHtml() {
   const now = new Date();
   const todayKey = getLocalDateKey(now);
   const myBatchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
-  const pills = [];
+  const notes = [];
 
-  // 1. Same-day Live Lecture Updates (e.g. "DSA shifted to B301")
+  // 1. Level 2 "+ Live Shift" Circular Note
+  if (isLevel2Unlocked()) {
+    const myAuthAvatar = getAuthorAvatarUrl(appState.profile);
+    const myRole = appState.profile?.role || 'CR';
+    notes.push(`
+      <button id="btn-open-live-update" class="ig-note-item" type="button" role="listitem" aria-label="Post Live Lecture Update">
+        <div class="ig-note-bubble">Note...</div>
+        <div class="ig-note-avatar-wrap" style="border-color: var(--accent-blue);">
+          ${myAuthAvatar ? `<img src="${escapeHtml(myAuthAvatar)}" alt="Your note" />` : escapeHtml(getInitials(appState.profile?.full_name || 'Rep'))}
+          <span class="ig-note-pos-badge">+ ${escapeHtml(myRole)}</span>
+        </div>
+        <span class="ig-note-label">Your note</span>
+      </button>
+    `);
+  }
+
+  // 2. Same-day Live Lecture Updates (e.g. "DSA shifted to B301")
   const updates = Array.isArray(appState.appConfig?.live_lecture_updates)
     ? appState.appConfig.live_lecture_updates
     : [];
   updates
     .filter((u) => u && u.date_key === todayKey && (u.batch_code === 'ALL' || u.batch_code === myBatchCode))
-    .slice(0, 3)
+    .slice(0, 5)
     .forEach((u) => {
-      pills.push(`
-        <div class="live-instant-chip is-shift" role="listitem">
-          <span>⚡</span>
-          <span>${escapeHtml(u.message)}</span>
+      const rep = findRepresentativeForNotes('BR', u.updated_by);
+      const repAvatar = getAuthorAvatarUrl(rep);
+      const repRole = rep?.role || 'BR';
+      const repName = rep?.full_name?.split(' ')[0] || repRole;
+      notes.push(`
+        <div class="ig-note-item" role="listitem">
+          <div class="ig-note-bubble is-shift">${escapeHtml(u.message)}</div>
+          <div class="ig-note-avatar-wrap">
+            ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repRole)}" referrerpolicy="no-referrer" />` : escapeHtml(repRole)}
+            <span class="ig-note-pos-badge">${escapeHtml(repRole)}</span>
+          </div>
+          <span class="ig-note-label">${escapeHtml(repName)}</span>
         </div>
       `);
     });
 
-  // 2. Current or Next Lecture from today's batch timetable
+  // 3. Current or Next Lecture from today's batch timetable
   const todayName = DAY_NAMES[now.getDay()];
   const todaySlots = cachedBatchTimetable.filter((s) => s.day_of_week === todayName);
   const nowMins = now.getHours() * 60 + now.getMinutes();
@@ -435,28 +472,53 @@ function getLiveLecturePillsHtml() {
 
   const targetSlot = currentSlot || nextSlot;
   if (targetSlot) {
-    const labelPrefix = currentSlot ? 'Now' : 'Next';
-    pills.push(`
-      <div class="live-instant-chip" role="listitem">
-        <span>🕒</span>
-        <span>${labelPrefix}: ${escapeHtml(targetSlot.time_slot)} ${escapeHtml(targetSlot.subject)} • ${escapeHtml(targetSlot.room_no)}</span>
+    const rep = findRepresentativeForNotes('BR');
+    const repAvatar = getAuthorAvatarUrl(rep);
+    const repRole = rep?.role || 'BR';
+    const noteText = `${targetSlot.time_slot} ${targetSlot.subject} @ ${targetSlot.room_no}`;
+    notes.push(`
+      <div class="ig-note-item" role="listitem">
+        <div class="ig-note-bubble">${escapeHtml(noteText)}</div>
+        <div class="ig-note-avatar-wrap">
+          ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repRole)}" referrerpolicy="no-referrer" />` : escapeHtml(repRole)}
+          <span class="ig-note-pos-badge">${escapeHtml(repRole)}</span>
+        </div>
+        <span class="ig-note-label">${currentSlot ? 'Now' : 'Next Class'}</span>
       </div>
     `);
   }
 
-  // 3. Level 2 Quick "+ Live Shift" button
-  if (isLevel2Unlocked()) {
-    pills.push(`
-      <button id="btn-open-live-update" class="story-item" type="button" role="listitem" aria-label="Post Live Lecture Update">
-        <div class="story-ring story-ring-add">
-          <div class="story-avatar">+</div>
+  // 4. 24h Deadlines as circular speech-bubble notes
+  const nowMs = now.getTime();
+  const next24hMs = nowMs + 24 * 60 * 60 * 1000;
+  cachedPosts
+    .filter((p) => {
+      if (!p.deadline_at) return false;
+      const ms = new Date(p.deadline_at).getTime();
+      return ms >= nowMs && ms <= next24hMs;
+    })
+    .slice(0, 4)
+    .forEach((post) => {
+      const rep = post.profiles || findRepresentativeForNotes('CR', post.author_id);
+      const repAvatar = getAuthorAvatarUrl(rep);
+      const repRole = rep?.role || 'CR';
+      notes.push(`
+        <div class="ig-note-item" role="listitem">
+          <div class="ig-note-bubble">⏰ ${escapeHtml(post.subject_tag || post.title)} (${escapeHtml(formatCountdown(post.deadline_at))})</div>
+          <div class="ig-note-avatar-wrap">
+            ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repRole)}" referrerpolicy="no-referrer" />` : escapeHtml(repRole)}
+            <span class="ig-note-pos-badge">${escapeHtml(repRole)}</span>
+          </div>
+          <span class="ig-note-label">${escapeHtml(post.title?.slice(0, 12) || 'Deadline')}</span>
         </div>
-        <span class="story-label">Live Shift</span>
-      </button>
-    `);
-  }
+      `);
+    });
 
-  return pills.join('');
+  return notes.join('');
+}
+
+export function getCachedPostsForSearch() {
+  return cachedPosts || [];
 }
 
 export async function renderInboxInstantsBar(forceRefresh = false) {
@@ -478,7 +540,8 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
           .select('*')
           .eq('batch_id', appState.profile.batch_id)
           .order('time_slot', { ascending: true }),
-        loadAppConfigCache()
+        loadAppConfigCache(),
+        loadProfilesCache()
       ]);
 
       if (!postsRes.error && postsRes.data) {
@@ -492,20 +555,36 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
   }
 
   cachedInstants = buildSmartInstants();
-  const livePillsHtml = getLiveLecturePillsHtml();
-  const instantsHtml = renderInstantItemsHtml(cachedInstants);
+  const liveNotesHtml = getLiveLectureNotesHtml();
+  const instantsHtml = cachedInstants
+    .map((instant, idx) => {
+      const rep = findRepresentativeForNotes('CR');
+      const repAvatar = getAuthorAvatarUrl(rep);
+      const repRole = rep?.role || 'CR';
+      return `
+        <button class="ig-note-item" type="button" data-instant-index="${idx}" role="listitem" aria-label="${escapeHtml(instant.barLabel)}">
+          <div class="ig-note-bubble">${escapeHtml(instant.slides?.[0]?.title || instant.barLabel)}</div>
+          <div class="ig-note-avatar-wrap" style="border-color: #38bdf8;">
+            ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repRole)}" referrerpolicy="no-referrer" />` : escapeHtml(instant.badgeText)}
+            <span class="ig-note-pos-badge">${escapeHtml(repRole)}</span>
+          </div>
+          <span class="ig-note-label">${escapeHtml(instant.barLabel)}</span>
+        </button>
+      `;
+    })
+    .join('');
 
-  if (!livePillsHtml && !instantsHtml) {
+  if (!liveNotesHtml && !instantsHtml) {
     bar.innerHTML = `
       <div class="instant-empty-pill" role="status">
         <span class="instant-empty-dot" aria-hidden="true"></span>
-        <span>No active Instants</span>
+        <span>No live notes right now</span>
       </div>
     `;
     return;
   }
 
-  bar.innerHTML = livePillsHtml + instantsHtml;
+  bar.innerHTML = liveNotesHtml + instantsHtml;
   document.getElementById('btn-open-live-update')?.addEventListener('click', openLiveUpdateModal);
   bindInstantRingClicks(bar);
 }
@@ -517,22 +596,22 @@ function renderStoriesBar() {
   if (!bar) return;
 
   const canPostStory = isLevel2Unlocked() && hasAuthorityFlag('can_story');
-  const myAvatarUrl = getAuthorAvatarUrl(appState.profile);
-  const myInitials = getInitials(appState.profile?.full_name || 'Add');
+  const myAvatarUrl = isLevel2Unlocked()
+    ? getAuthorAvatarUrl(appState.profile)
+    : sanitizeAvatarUrl(appState.profile?.avatar_url);
+  const myInitials = getInitials(appState.profile?.full_name || 'You');
 
-  const addStoryHtml = canPostStory
-    ? `
-      <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Your Story">
-        <div class="story-ring story-ring-add">
-          <div class="story-avatar">
-            ${myAvatarUrl ? `<img src="${escapeHtml(myAvatarUrl)}" alt="Your avatar" />` : escapeHtml(myInitials)}
-          </div>
-          <span class="story-add-badge" aria-hidden="true">+</span>
+  const yourStoryHtml = `
+    <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Your story">
+      <div class="story-ring story-ring-add">
+        <div class="story-avatar">
+          ${myAvatarUrl ? `<img src="${escapeHtml(myAvatarUrl)}" alt="Your story" />` : escapeHtml(myInitials)}
         </div>
-        <span class="story-label">Your Story</span>
-      </button>
-    `
-    : '';
+        ${canPostStory ? `<span class="story-add-badge" aria-hidden="true">+</span>` : ''}
+      </div>
+      <span class="story-label">Your story</span>
+    </button>
+  `;
 
   const storiesHtml = cachedStories
     .map((story, idx) => {
@@ -553,15 +632,14 @@ function renderStoriesBar() {
     })
     .join('');
 
-  if (!canPostStory && !cachedStories.length) {
-    bar.innerHTML = `<div class="stories-empty">No active announcements right now.</div>`;
-    return;
-  }
-
-  bar.innerHTML = addStoryHtml + storiesHtml;
+  bar.innerHTML = yourStoryHtml + storiesHtml;
 
   document.getElementById('btn-add-story-ring')?.addEventListener('click', () => {
-    openStoryCreateModal();
+    if (isLevel2Unlocked() && hasAuthorityFlag('can_story')) {
+      openStoryCreateModal();
+    } else {
+      switchTab('profile');
+    }
   });
 
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
@@ -1852,7 +1930,7 @@ function renderPostCardHtml(post) {
               <span class="author-name">${escapeHtml(authorName)}</span>
               ${isActiveAuth ? VERIFIED_BADGE_SVG : `<span class="ex-rep-badge">${escapeHtml(exBadgeLabel)}</span>`}
             </div>
-            <div class="post-subline">${escapeHtml(subRoleLabel)} • ${escapeHtml(post.subject_tag)}</div>
+            <div class="post-subline">${escapeHtml(subRoleLabel)}</div>
           </div>
         </div>
         <div class="post-badges-right">
@@ -2080,7 +2158,6 @@ export async function loadHomeFeed() {
         .from('posts')
         .select('*')
         .eq('is_story', true)
-        .eq('is_archived', false)
         .gt('expires_at', nowIso)
         .order('created_at', { ascending: false }),
       supabase
@@ -2117,6 +2194,16 @@ export async function loadHomeFeed() {
     const targetSem = getViewingSemesterLabel();
     const showAllBatches = isLevel2Unlocked();
 
+    const matchesStoryVisibility = (s) => {
+      if (s.is_archived === true) return false;
+      if (!s.expires_at || new Date(s.expires_at).getTime() <= nowMs) return false;
+      if (s.semester && s.semester !== targetSem && isViewingReadOnlySemester()) return false;
+      if (!showAllBatches) {
+        return s.batch_id === null || s.batch_id === myBatchId;
+      }
+      return true;
+    };
+
     const matchesVisibility = (item, filterExpiredDeadline = false) => {
       if (item.is_archived && !isViewingReadOnlySemester()) return false;
       if (item.semester && item.semester !== targetSem) return false;
@@ -2129,7 +2216,7 @@ export async function loadHomeFeed() {
       return true;
     };
 
-    cachedStories = (storiesRes.data || []).filter((s) => matchesVisibility(s, false));
+    cachedStories = (storiesRes.data || []).filter(matchesStoryVisibility);
     cachedPosts = (postsRes.data || []).filter((p) => matchesVisibility(p, true));
     await attachProfiles([...cachedStories, ...cachedPosts]);
     cachedBatchTimetable = timetableRes.data || [];

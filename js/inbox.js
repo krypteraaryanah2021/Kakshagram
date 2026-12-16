@@ -3,6 +3,7 @@ import {
   escapeHtml,
   formatTimeAgo,
   getActiveSemesterLabel,
+  getAuthorAvatarUrl,
   getAvailableSemesters,
   getInitials,
   getViewingSemesterLabel,
@@ -32,6 +33,7 @@ import {
 } from './auth.js';
 import { openAdminModal, openTimetableModal } from './admin.js';
 import {
+  getCachedPostsForSearch,
   renderInboxInstantsBar,
   loadSavedPostsInto,
   loadSavedReelsInto
@@ -43,6 +45,9 @@ let selectedTtBatch = 'B1';
 let selectedTtDay = getDefaultWeekday();
 let profileSubTab = 'timetable'; // 'timetable' | 'saved'
 let activeChatResourceTab = ''; // '' | 'faculty' | 'sem_plan' | 'formats'
+let cachedMyTasks = [];
+let cachedAuthorityTasks = [];
+let activeDmRole = null; // 'CR' | 'ACR' | 'BR'
 
 function getDefaultWeekday() {
   const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -59,36 +64,197 @@ function formatBucketStatusLabel(status) {
   return String(status || 'Pending');
 }
 
-function renderStudentTasks(tasks) {
-  const listEl = document.getElementById('student-tasks-list');
+function findRepresentativeProfileForRole(targetRole) {
+  const profiles = Object.values(appState.profilesById || {});
+  const myBatchId = appState.profile?.batch_id;
+  if (targetRole === 'BR') {
+    const batchBr = profiles.find((p) => p.is_approved && p.role === 'BR' && p.batch_id === myBatchId);
+    if (batchBr) return batchBr;
+  }
+  return profiles.find((p) => p.is_approved && p.role === targetRole) || null;
+}
+
+function getAuthorityChatDescriptor(targetRole) {
+  if (targetRole === 'CR') return 'CR • Class Representative';
+  if (targetRole === 'ACR') return 'ACR • Assistant CR';
+  const batchCode = appState.batchesById[appState.profile?.batch_id] || '';
+  return `BR • Batch Representative${batchCode ? ` (${batchCode})` : ''}`;
+}
+
+function renderAuthorityDmList() {
+  const listEl = document.getElementById('inbox-dm-list');
   if (!listEl) return;
 
-  if (!tasks.length) {
-    listEl.innerHTML = `
-      <div class="empty-state">
-        <div class="empty-state-title">No helpdesk messages yet</div>
-        <p>Start a 1-on-1 message with your CR, ACR, or Batch Rep above.</p>
-      </div>
-    `;
-    return;
+  const roles = ['CR', 'ACR', 'BR'];
+  listEl.innerHTML = roles
+    .map((role) => {
+      const rep = findRepresentativeProfileForRole(role);
+      const repName = rep?.full_name || getAuthorityChatDescriptor(role);
+      const repAvatar = getAuthorAvatarUrl(rep);
+      const subLine = getAuthorityChatDescriptor(role);
+
+      const isOwnIncoming = isLevel2Unlocked() && appState.profile?.role === role;
+      const relevantMsgs = isOwnIncoming
+        ? cachedAuthorityTasks
+        : cachedMyTasks.filter((t) => t.target_role === role);
+      const latest = relevantMsgs[0] || null;
+      const previewText = latest
+        ? `${formatBucketStatusLabel(latest.status)} · ${latest.problem_text}`
+        : `Tap to message ${role}`;
+
+      return `
+        <button type="button" class="dm-row" data-open-dm="${role}">
+          <div class="dm-avatar">
+            ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repName)}" referrerpolicy="no-referrer" />` : escapeHtml(role)}
+          </div>
+          <div class="dm-meta">
+            <div class="post-author-line">
+              <span class="author-name">${escapeHtml(repName)}</span>
+              <span class="pill-badge pill-role-${role}">${role}</span>
+            </div>
+            <div class="post-subline">${escapeHtml(subLine)}</div>
+            <div class="dm-preview">${escapeHtml(previewText)}</div>
+          </div>
+          ${
+            latest
+              ? `<span class="post-subline" style="flex-shrink:0;">${escapeHtml(formatTimeAgo(latest.created_at))}</span>`
+              : `<span class="muted-text" style="font-size:16px;">&rsaquo;</span>`
+          }
+        </button>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll('[data-open-dm]').forEach((btn) => {
+    btn.addEventListener('click', () => openDmChatModal(btn.dataset.openDm));
+  });
+}
+
+function renderDmChatMessages() {
+  const box = document.getElementById('dm-chat-messages');
+  const sendBtn = document.getElementById('btn-dm-send');
+  const input = document.getElementById('dm-chat-input');
+  if (!box || !activeDmRole) return;
+
+  const isOwnIncoming = isLevel2Unlocked() && appState.profile?.role === activeDmRole;
+  const readOnly = isViewingReadOnlySemester();
+  if (sendBtn) sendBtn.disabled = readOnly || isOwnIncoming;
+  if (input) {
+    input.disabled = readOnly || isOwnIncoming;
+    input.placeholder = isOwnIncoming
+      ? 'Viewing incoming student messages...'
+      : readOnly
+      ? 'Read-only archive semester'
+      : 'Message...';
   }
 
-  listEl.innerHTML = tasks
-    .map(
-      (task) => `
-      <article class="chat-bubble-card">
-        <div class="task-top">
-          <span class="pill-badge pill-role-${escapeHtml(task.target_role)}">To: ${escapeHtml(task.target_role)}</span>
-          <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
+  if (isOwnIncoming) {
+    if (!cachedAuthorityTasks.length) {
+      box.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">No incoming student messages</div>
+          <p>Messages sent by students to ${escapeHtml(activeDmRole)} will appear here.</p>
         </div>
-        <p class="task-problem" style="margin-top: 6px;">${escapeHtml(task.problem_text)}</p>
-        <div class="task-footer">
-          <span class="post-subline">Batch ${escapeHtml(task.batches?.batch_code || appState.batchesById[task.batch_id] || '')} · ${escapeHtml(formatTimeAgo(task.created_at))}</span>
+      `;
+      return;
+    }
+
+    box.innerHTML = cachedAuthorityTasks
+      .slice()
+      .reverse()
+      .map((task) => {
+        const stuName = task.profiles?.full_name || 'Student';
+        const stuRoll = task.profiles?.roll_no || '';
+        const stuEmail = task.profiles?.email || '';
+        return `
+          <div class="dm-msg-bubble incoming">
+            <div class="task-top" style="margin-bottom:4px;">
+              <strong style="font-size:12.5px;">${escapeHtml(stuName)} (${escapeHtml(stuRoll)})</strong>
+              <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
+            </div>
+            ${stuEmail ? `<div class="post-subline" style="margin-bottom:6px;">${escapeHtml(stuEmail)}</div>` : ''}
+            <p class="task-problem" style="margin-bottom:6px;">${escapeHtml(task.problem_text)}</p>
+            <div class="post-tags">
+              ${
+                task.status === 'open'
+                  ? `<button type="button" class="btn btn-secondary btn-xs" data-dm-status="in_progress" data-id="${task.id}">Processing</button>`
+                  : ''
+              }
+              ${
+                task.status !== 'resolved'
+                  ? `<button type="button" class="btn btn-success btn-xs" data-dm-status="resolved" data-id="${task.id}">Completed</button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    box.querySelectorAll('[data-dm-status]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await updateTaskStatus(Number(btn.dataset.id), btn.dataset.dmStatus);
+        renderDmChatMessages();
+      });
+    });
+  } else {
+    const thread = cachedMyTasks
+      .filter((t) => t.target_role === activeDmRole)
+      .slice()
+      .reverse();
+
+    if (!thread.length) {
+      box.innerHTML = `
+        <div class="empty-state">
+          <div class="empty-state-title">Start a 1-on-1 chat with ${escapeHtml(activeDmRole)}</div>
+          <p>Type your question or issue in the Message... box below.</p>
         </div>
-      </article>
-    `
-    )
-    .join('');
+      `;
+      return;
+    }
+
+    box.innerHTML = thread
+      .map(
+        (task) => `
+        <div class="dm-msg-bubble">
+          <div class="task-top" style="margin-bottom:4px;">
+            <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
+            <span class="post-subline">${escapeHtml(formatTimeAgo(task.created_at))}</span>
+          </div>
+          <p class="task-problem" style="margin-bottom:0;">${escapeHtml(task.problem_text)}</p>
+        </div>
+      `
+      )
+      .join('');
+  }
+
+  box.scrollTop = box.scrollHeight;
+}
+
+function openDmChatModal(targetRole) {
+  activeDmRole = targetRole;
+  const rep = findRepresentativeProfileForRole(targetRole);
+  const repName = rep?.full_name || getAuthorityChatDescriptor(targetRole);
+  const repAvatar = getAuthorAvatarUrl(rep);
+
+  const avatarEl = document.getElementById('dm-chat-avatar');
+  const nameEl = document.getElementById('dm-chat-name');
+  const subEl = document.getElementById('dm-chat-sub');
+
+  if (avatarEl) {
+    avatarEl.innerHTML = repAvatar
+      ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repName)}" referrerpolicy="no-referrer" />`
+      : escapeHtml(targetRole);
+  }
+  if (nameEl) nameEl.textContent = repName;
+  if (subEl) subEl.textContent = getAuthorityChatDescriptor(targetRole);
+
+  renderDmChatMessages();
+  openModal('modal-dm-chat');
+}
+
+function renderStudentTasks() {
+  renderAuthorityDmList();
 }
 
 function renderAuthorityTasks(tasks) {
@@ -209,8 +375,6 @@ function updateInboxModeUI() {
 function renderChatSemesterControls() {
   const selectEl = document.getElementById('chat-semester-select');
   const readonlyBanner = document.getElementById('chat-readonly-banner');
-  const submitBtn = document.getElementById('btn-submit-task');
-  const problemInput = document.getElementById('task-problem-text');
 
   const active = getActiveSemesterLabel();
   const viewing = getViewingSemesterLabel();
@@ -227,8 +391,6 @@ function renderChatSemesterControls() {
   }
 
   readonlyBanner?.classList.toggle('hidden', !readOnly);
-  if (submitBtn) submitBtn.disabled = readOnly;
-  if (problemInput) problemInput.disabled = readOnly;
 }
 
 function renderChatResourceResults() {
@@ -318,9 +480,28 @@ function renderChatResourceResults() {
     }
   }
 
+  if (!activeChatResourceTab && q) {
+    const activePosts = getCachedPostsForSearch();
+    activePosts
+      .filter((p) => `${p.title || ''} ${p.body || ''} ${p.subject_tag || ''}`.toLowerCase().includes(q))
+      .slice(0, 5)
+      .forEach((p) => {
+        const link = sanitizeExternalUrl(p.cta_url) || sanitizeExternalUrl(p.drive_url);
+        cards.push(`
+          <div class="result-link-card">
+            <div class="result-link-main">
+              <div class="result-link-title">${escapeHtml(p.title || 'Post')}</div>
+              <div class="post-subline">Post · #${escapeHtml(p.subject_tag || 'General')}</div>
+            </div>
+            ${link ? `<a class="btn btn-primary btn-xs" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>` : ''}
+          </div>
+        `);
+      });
+  }
+
   const finalHtml = cards.filter(Boolean).join('');
   resultsEl.classList.remove('hidden');
-  resultsEl.innerHTML = finalHtml || `<div class="muted-text" style="font-size:12px;">No matching faculty or formats.</div>`;
+  resultsEl.innerHTML = finalHtml || `<div class="muted-text" style="font-size:12px;">No matching faculty, formats, or posts.</div>`;
 }
 
 export async function loadInboxTab() {
@@ -337,7 +518,7 @@ export async function loadInboxTab() {
 
   const profile = appState.profile;
   try {
-    await Promise.all([loadAppConfigCache(), renderInboxInstantsBar(true)]);
+    await Promise.all([loadAppConfigCache(), loadProfilesCache(), renderInboxInstantsBar(true)]);
     renderChatSemesterControls();
 
     // 1. Always load user's own submitted queries
@@ -348,7 +529,7 @@ export async function loadInboxTab() {
       .order('created_at', { ascending: false });
 
     if (myErr) throw myErr;
-    renderStudentTasks(myTasks || []);
+    cachedMyTasks = myTasks || [];
 
     // 2. In Level 2/3, CR/ACR/BR load consolidated Bucket List for their role/batch
     if (isLevel2Unlocked() && isAuthorityRole(profile.role)) {
@@ -367,30 +548,37 @@ export async function loadInboxTab() {
 
       const [tasksRes, profilesMap] = await Promise.all([query, loadProfilesCache()]);
       if (tasksRes.error) throw tasksRes.error;
-      const authTasks = (tasksRes.data || []).map((t) => ({
+      cachedAuthorityTasks = (tasksRes.data || []).map((t) => ({
         ...t,
         profiles: profilesMap[t.student_id] || null
       }));
-      renderAuthorityTasks(authTasks);
+      renderAuthorityTasks(cachedAuthorityTasks);
+    } else {
+      cachedAuthorityTasks = [];
+    }
+
+    renderAuthorityDmList();
+    if (activeDmRole && !document.getElementById('modal-dm-chat')?.classList.contains('hidden')) {
+      renderDmChatMessages();
     }
   } catch (err) {
-    showToast(err.message || 'Failed to load Problem Box.', 'error');
+    showToast(err.message || 'Failed to load Chat.', 'error');
   }
 }
 
-async function handleTaskSubmit(event) {
+async function handleDmChatSubmit(event) {
   event.preventDefault();
-  if (!supabase || !appState.profile) return;
+  if (!supabase || !appState.profile || !activeDmRole) return;
   if (isViewingReadOnlySemester()) {
-    showToast('Switch back to the active semester to send a helpdesk message.', 'error');
+    showToast('Switch back to the active semester to send a message.', 'error');
     return;
   }
 
-  const targetRole = document.getElementById('task-target-role').value;
-  const problemText = document.getElementById('task-problem-text').value.trim();
+  const input = document.getElementById('dm-chat-input');
+  const problemText = (input?.value || '').trim();
 
-  if (problemText.length < 5) {
-    showToast('Please enter at least 5 characters describing your query.', 'error');
+  if (problemText.length < 2) {
+    showToast('Please type a message first.', 'error');
     return;
   }
 
@@ -398,18 +586,18 @@ async function handleTaskSubmit(event) {
   try {
     const { error } = await supabase.from('tasks').insert({
       student_id: appState.profile.id,
-      target_role: targetRole,
+      target_role: activeDmRole,
       batch_id: appState.profile.batch_id,
       problem_text: problemText,
       status: 'open'
     });
 
     if (error) throw error;
-    document.getElementById('task-problem-text').value = '';
-    showToast(`Query sent to ${targetRole}.`, 'success');
+    if (input) input.value = '';
+    showToast(`Message sent to ${activeDmRole}.`, 'success');
     await loadInboxTab();
   } catch (err) {
-    showToast(err.message || 'Failed to submit query.', 'error');
+    showToast(err.message || 'Failed to send message.', 'error');
   } finally {
     setLoading(false);
   }
@@ -493,15 +681,14 @@ function renderProfileCard() {
 
   const batchCode = profile.batches?.batch_code || appState.batchesById[profile.batch_id] || '—';
   const avatarUrl = sanitizeAvatarUrl(profile.avatar_url);
-  const authAvatarUrl = sanitizeAvatarUrl(profile.authority_avatar_url);
-  const eligible2 = isLevel2Eligible(profile, appState.appConfig);
-  const isCustomDesignated = isCustomRoleHolder(profile, appState.appConfig);
+  const unlocked2 = isLevel2Unlocked();
+  const authAvatarUrl = unlocked2 ? sanitizeAvatarUrl(profile.authority_avatar_url) : '';
+  const isCustomDesignated = unlocked2 && isCustomRoleHolder(profile, appState.appConfig);
   const customLabel = appState.appConfig?.custom_role_short_code || appState.appConfig?.custom_role_label || 'Custom';
 
   container.innerHTML = `
-    <div class="profile-avatars-row">
-      <div class="profile-avatar-slot">
-        <span class="profile-avatar-label">Level 1 Photo</span>
+    <div class="profile-side-header">
+      <div class="profile-avatar-col">
         <div class="profile-avatar-lg">
           <div class="profile-avatar-lg-inner">
             ${
@@ -513,55 +700,48 @@ function renderProfileCard() {
         </div>
         <button id="btn-change-photo" type="button" class="btn-change-photo">Change Photo</button>
         <input id="profile-avatar-input" type="file" accept="image/*" class="hidden" />
+
+        ${
+          unlocked2
+            ? `<div style="margin-top: 8px; display:flex; flex-direction:column; align-items:center; gap:4px;">
+                <div class="profile-avatar-lg" style="width:46px;height:46px;background:linear-gradient(135deg,#0095f6,#6366f1);">
+                  <div class="profile-avatar-lg-inner" style="font-size:14px;">
+                    ${
+                      authAvatarUrl || avatarUrl
+                        ? `<img src="${escapeHtml(authAvatarUrl || avatarUrl)}" alt="Authority Avatar" />`
+                        : escapeHtml(getInitials(profile.full_name))
+                    }
+                  </div>
+                </div>
+                <button id="btn-change-authority-photo" type="button" class="btn-change-photo">Auth Photo</button>
+                <input id="profile-authority-avatar-input" type="file" accept="image/*" class="hidden" />
+              </div>`
+            : ''
+        }
       </div>
 
-      ${
-        eligible2
-          ? `
-        <div class="profile-avatar-slot">
-          <span class="profile-avatar-label">Level 2 Authority</span>
-          <div class="profile-avatar-lg" style="background: linear-gradient(135deg, #0095f6, #6366f1);">
-            <div class="profile-avatar-lg-inner">
-              ${
-                authAvatarUrl || avatarUrl
-                  ? `<img src="${escapeHtml(authAvatarUrl || avatarUrl)}" alt="Authority Avatar" />`
-                  : escapeHtml(getInitials(profile.full_name))
-              }
-            </div>
-          </div>
-          <button id="btn-change-authority-photo" type="button" class="btn-change-photo">Change Auth Photo</button>
-          <input id="profile-authority-avatar-input" type="file" accept="image/*" class="hidden" />
+      <div class="profile-side-info">
+        <div class="post-author-line" style="flex-wrap: wrap;">
+          <span class="profile-name" style="font-weight: 800; font-size: 17px;">${escapeHtml(profile.full_name)}</span>
+          ${unlocked2 ? `<span class="pill-badge pill-role-${escapeHtml(profile.role)}">${escapeHtml(profile.role)}</span>` : ''}
+          ${isCustomDesignated ? `<span class="pill-badge pill-batch">${escapeHtml(customLabel)}</span>` : ''}
         </div>
-      `
-          : ''
-      }
-    </div>
+        <div class="muted-text" style="margin-top: 3px; font-size: 12.5px; word-break: break-all;">${escapeHtml(profile.email)}</div>
 
-    <div style="text-align: center; margin-bottom: 14px;">
-      <div class="post-author-line" style="justify-content: center;">
-        <span class="profile-name" style="font-weight: 800;">${escapeHtml(profile.full_name)}</span>
-        <span class="pill-badge pill-role-${escapeHtml(profile.role)}">${escapeHtml(profile.role)}</span>
-        ${isCustomDesignated ? `<span class="pill-badge pill-batch">${escapeHtml(customLabel)}</span>` : ''}
-      </div>
-      <div class="muted-text" style="margin-top: 2px;">${escapeHtml(profile.email)}</div>
-    </div>
-
-    <div class="profile-grid">
-      <div class="profile-stat">
-        <span class="profile-stat-label">Roll No</span>
-        <span class="profile-stat-val">${escapeHtml(profile.roll_no)}</span>
-      </div>
-      <div class="profile-stat">
-        <span class="profile-stat-label">PRN</span>
-        <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
-      </div>
-      <div class="profile-stat">
-        <span class="profile-stat-label">Mobile</span>
-        <span class="profile-stat-val">${escapeHtml(profile.mobile)}</span>
-      </div>
-      <div class="profile-stat">
-        <span class="profile-stat-label">Batch</span>
-        <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
+        <div class="profile-stats-3col">
+          <div class="profile-stat-mini">
+            <span class="profile-stat-label">Roll No</span>
+            <span class="profile-stat-val">${escapeHtml(profile.roll_no)}</span>
+          </div>
+          <div class="profile-stat-mini">
+            <span class="profile-stat-label">PRN</span>
+            <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
+          </div>
+          <div class="profile-stat-mini">
+            <span class="profile-stat-label">Mobile / Batch</span>
+            <span class="profile-stat-val">${escapeHtml(profile.mobile)} · ${escapeHtml(batchCode)}</span>
+          </div>
+        </div>
       </div>
     </div>
   `;
@@ -572,11 +752,13 @@ function renderProfileCard() {
   });
   fileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'avatar_url'));
 
-  const authFileInput = document.getElementById('profile-authority-avatar-input');
-  document.getElementById('btn-change-authority-photo')?.addEventListener('click', () => {
-    authFileInput?.click();
-  });
-  authFileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'authority_avatar_url'));
+  if (unlocked2) {
+    const authFileInput = document.getElementById('profile-authority-avatar-input');
+    document.getElementById('btn-change-authority-photo')?.addEventListener('click', () => {
+      authFileInput?.click();
+    });
+    authFileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'authority_avatar_url'));
+  }
 }
 
 export async function loadTimetable() {
@@ -955,8 +1137,7 @@ function updateProfileSubTabUI() {
 /* ==================== MODULE INIT ==================== */
 
 export function initInboxAndProfileModule() {
-  document.getElementById('form-submit-task')?.addEventListener('submit', handleTaskSubmit);
-  document.getElementById('btn-refresh-inbox')?.addEventListener('click', loadInboxTab);
+  document.getElementById('form-dm-chat')?.addEventListener('submit', handleDmChatSubmit);
 
   document.getElementById('chat-semester-select')?.addEventListener('change', async (event) => {
     const chosen = event.target.value;

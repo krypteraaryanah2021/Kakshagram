@@ -151,54 +151,51 @@
           <div id="reels-container" class="reels-container" aria-live="polite"></div>
         </section>
 
-        <!-- TAB 3: CHAT (Semester Switcher, Live Instants, Resources & Bucket List) -->
+        <!-- TAB 3: CHAT (Instagram DM Order: Top Bar -> Search -> Notes -> Filter Pills -> 3 Authority Chats) -->
         <section id="tab-inbox" class="tab-panel" aria-label="Chat and Helpdesk">
           <div class="panel-pad">
-            <div class="panel-title-row">
+            <div class="chat-top-bar">
               <div class="chat-semester-wrap">
                 <select id="chat-semester-select" class="chat-semester-select" aria-label="Select Semester"></select>
-                <span class="muted-text" style="font-size: 11.5px;">Live Updates, Resources &amp; Bucket List</span>
               </div>
-              <div class="header-right">
-                <button id="btn-refresh-inbox" class="icon-btn-sm" type="button" title="Refresh Chat" aria-label="Refresh Chat">
-                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M23 4v6h-6M1 20v-6h6M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg>
-                </button>
-                <button id="btn-chat-level3-unlock" class="icon-btn-sm" type="button" title="CR Superpowers (Level 3)" aria-label="CR Superpowers">
-                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
-                </button>
-              </div>
+              <button id="btn-chat-level3-unlock" class="header-plain-btn" type="button" title="CR Superpowers (Level 3)" aria-label="CR Superpowers">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              </button>
             </div>
 
             <div id="chat-readonly-banner" class="alert-banner hidden" role="status">
-              Read-only archive mode: viewing past semester posts. Switch back to the active semester to send queries.
+              Read-only archive mode: viewing past semester. Switch back to the active semester to send messages.
             </div>
 
-            <!-- Instants Bar (Live Timetable + Same-Day Updates + 24h Deadlines) -->
-            <div class="inbox-instants-section" aria-label="Live Timetable &amp; Instants">
-              <div id="inbox-instants-bar" class="stories-bar inbox-instants-bar" role="list"></div>
-            </div>
-
-            <!-- Faculty, Semester Plan & Compulsory Formats Search -->
+            <!-- 1. Search Bar immediately below top header -->
             <div class="chat-resource-box">
-              <div class="search-input-wrap" style="margin-bottom: 8px;">
+              <div class="search-input-wrap search-pill-wrap" style="margin-bottom: 12px;">
                 <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
                   <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
                   <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
-                <input id="chat-resource-search" type="search" placeholder="Search faculty, mobile, Sem Plan PDF, or formats..." autocomplete="off" />
-              </div>
-              <div id="chat-resource-chips" class="chip-row" style="margin-bottom: 8px;">
-                <button type="button" class="chip" data-chat-res="faculty">Faculty</button>
-                <button type="button" class="chip" data-chat-res="sem_plan">Sem Plan PDF</button>
-                <button type="button" class="chip" data-chat-res="formats">Formats</button>
+                <input id="chat-resource-search" type="search" placeholder="Search faculty, Sem Plan PDF, formats, posts..." autocomplete="off" />
               </div>
               <div id="chat-resource-results" class="admin-list hidden" style="margin-bottom: 12px;"></div>
             </div>
 
-            <!-- Authority Segmented Switcher (visible in Level 2/3) -->
+            <!-- 2. Circular Notes / Live Fast Updates Strip -->
+            <div class="inbox-instants-section" aria-label="Live Updates &amp; Notes">
+              <div id="inbox-instants-bar" class="ig-notes-strip" role="list"></div>
+            </div>
+
+            <!-- 3. Filter Pills -->
+            <div id="chat-resource-chips" class="chip-row" style="margin-bottom: 12px;">
+              <button type="button" class="chip active" data-chat-res="">All</button>
+              <button type="button" class="chip" data-chat-res="faculty">Faculty</button>
+              <button type="button" class="chip" data-chat-res="sem_plan">Sem Plan PDF</button>
+              <button type="button" class="chip" data-chat-res="formats">Formats</button>
+            </div>
+
+            <!-- Authority Mode Switcher (Level 2/3) -->
             <div id="inbox-role-switcher" class="segmented-control hidden">
               <button type="button" class="seg-btn active" data-inbox-mode="authority">Bucket List</button>
-              <button type="button" class="seg-btn" data-inbox-mode="student">My Helpdesk</button>
+              <button type="button" class="seg-btn" data-inbox-mode="student">Authority Chats</button>
             </div>
 
             <!-- Authority Bucket List -->
@@ -212,45 +209,31 @@
               <div id="authority-tasks-list" class="tasks-list"></div>
             </div>
 
-            <!-- Student 1-on-1 Helpdesk Chat -->
+            <!-- 4. Messages Section: 3 Individual Authority Chats (CR, ACR, BR) -->
             <div id="inbox-student-section">
-              <form id="form-submit-task" class="card-box stack-form">
-                <div class="form-group">
-                  <label for="task-target-role">Message Authority</label>
-                  <select id="task-target-role" required>
-                    <option value="CR">CR (Class Representative)</option>
-                    <option value="ACR">ACR (Assistant Class Rep)</option>
-                    <option value="BR">BR (My Batch Rep)</option>
-                  </select>
-                </div>
-                <div class="form-group">
-                  <label for="task-problem-text">Write a message to your rep</label>
-                  <textarea id="task-problem-text" rows="2" required minlength="5" maxlength="1000" placeholder="e.g. Lab manual Drive link for DBMS Experiment 4 is inaccessible..."></textarea>
-                </div>
-                <button type="submit" id="btn-submit-task" class="btn btn-primary btn-full">Send Message</button>
-              </form>
-
-              <h3 class="sub-heading">Helpdesk Conversation</h3>
-              <div id="student-tasks-list" class="chat-thread-list"></div>
+              <div class="panel-title-row" style="margin-bottom: 10px;">
+                <h3 class="panel-title" style="font-size: 16px;">Messages</h3>
+              </div>
+              <div id="inbox-dm-list" class="dm-list"></div>
             </div>
           </div>
         </section>
 
-        <!-- TAB 4: SEARCH (Archived & Expired Posts 12-Tile Grid) -->
+        <!-- TAB 4: SEARCH (Pill Search + Save Icon + 12-Tile Grid) -->
         <section id="tab-search" class="tab-panel" aria-label="Search Archived Notices and Resources">
           <div class="panel-pad">
             <div class="search-top-bar">
-              <div class="search-input-wrap" style="flex: 1;">
+              <div class="search-input-wrap search-pill-wrap" style="flex: 1; margin-bottom: 0;">
                 <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
                   <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
                   <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
-                <input id="search-query-input" type="search" placeholder="Search archived &amp; past notices..." autocomplete="off" />
+                <input id="search-query-input" type="search" placeholder="Search archived notices..." autocomplete="off" />
               </div>
-              <button id="btn-search-saved" class="icon-btn-sm" type="button" title="Saved Posts &amp; Reels" aria-label="Open Saved Posts">
+              <button id="btn-search-saved" class="header-plain-btn" type="button" title="Saved Posts &amp; Reels" aria-label="Open Saved Posts">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M19 21l-7-5-7 5V5a2 2 0 012-2h10a2 2 0 012 2z"/></svg>
               </button>
-              <button id="btn-search-edit-filters" class="icon-btn-sm hidden" type="button" title="Edit Search Sorting Levels" aria-label="Edit Search Sorting Levels">
+              <button id="btn-search-edit-filters" class="header-plain-btn hidden" type="button" title="Edit Search Sorting Levels" aria-label="Edit Search Sorting Levels">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
               </button>
             </div>
@@ -275,18 +258,18 @@
         <!-- TAB 5: PROFILE & TIMETABLE -->
         <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
           <div class="profile-top-bar">
-            <button id="btn-profile-level2-unlock" class="icon-btn-sm" type="button" title="Authority Mode (Level 2)" aria-label="Unlock Level 2 Authority Mode">
+            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Authority Mode (Level 2)" aria-label="Unlock Level 2 Authority Mode">
               <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
             </button>
             <div class="profile-top-center">
               <span class="profile-top-title">Profile</span>
-              <span id="profile-tier-pill" class="pill-badge pill-batch">Level 1</span>
+              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Level 2 · Lock</button>
             </div>
             <div class="header-right">
-              <button id="btn-profile-logout-top" class="icon-btn-sm" type="button" title="Logout" aria-label="Logout">
+              <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
               </button>
-              <button id="btn-profile-menu" class="icon-btn-sm" type="button" title="Exports &amp; Result Links" aria-label="Open Menu">
+              <button id="btn-profile-menu" class="header-plain-btn" type="button" title="Exports &amp; Result Links" aria-label="Open Menu">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
               </button>
             </div>
@@ -1039,6 +1022,31 @@
         <button type="button" class="modal-close" data-close-modal="modal-post-detail" aria-label="Close">&times;</button>
       </div>
       <div id="post-detail-body"></div>
+    </div>
+  </div>
+
+  <!-- 1-on-1 Authority DM Chat Screen Modal -->
+  <div id="modal-dm-chat" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dm-chat-name">
+    <div class="dm-chat-screen">
+      <div class="dm-chat-header">
+        <button type="button" id="btn-dm-back" class="header-plain-btn" data-close-modal="modal-dm-chat" aria-label="Back to Messages">
+          <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5M12 19l-7-7 7-7"/></svg>
+        </button>
+        <div id="dm-chat-peer" class="dm-chat-peer">
+          <div id="dm-chat-avatar" class="avatar-circle">CR</div>
+          <div>
+            <div id="dm-chat-name" class="author-name">Class Representative</div>
+            <div id="dm-chat-sub" class="post-subline">CR • Class Representative</div>
+          </div>
+        </div>
+      </div>
+
+      <div id="dm-chat-messages" class="dm-chat-messages"></div>
+
+      <form id="form-dm-chat" class="dm-chat-composer">
+        <input id="dm-chat-input" type="text" required minlength="2" maxlength="1000" placeholder="Message..." autocomplete="off" />
+        <button type="submit" id="btn-dm-send" class="btn btn-primary btn-sm">Send</button>
+      </form>
     </div>
   </div>
 

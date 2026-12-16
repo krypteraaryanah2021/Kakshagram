@@ -419,6 +419,13 @@ export function getAuthorAvatarUrl(authorProfile) {
   return sanitizeAvatarUrl(authorProfile.authority_avatar_url) || sanitizeAvatarUrl(authorProfile.avatar_url);
 }
 
+function formatAuthorityTitleText(roleCode) {
+  if (roleCode === 'CR') return 'CR • Class Representative';
+  if (roleCode === 'ACR') return 'ACR • Assistant CR';
+  if (roleCode === 'BR') return 'BR • Batch Representative';
+  return `${roleCode} • Class Authority`;
+}
+
 export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.appConfig) {
   const customActive = isCustomRoleHolder(authorProfile, appConfig) && !isAuthorityRole(authorProfile?.role);
   const shortCode = appConfig?.custom_role_short_code || appConfig?.custom_role_label || 'REP';
@@ -429,7 +436,7 @@ export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.app
     return {
       displayName: fullTitle,
       roleBadge: shortCode,
-      subRoleLabel: fullTitle,
+      subRoleLabel: `${shortCode} • ${fullTitle}`,
       isVerified: true,
       hidePersonalIdentity: true,
       avatarUrl: ''
@@ -444,10 +451,16 @@ export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.app
     ? authorProfile?.role || 'CR'
     : exLabel;
 
+  const subRoleLabel = customActive
+    ? `${shortCode} • ${fullTitle}`
+    : activeAuth
+    ? formatAuthorityTitleText(authorProfile?.role || 'CR')
+    : `${exLabel} • Former Representative`;
+
   return {
     displayName: authorProfile?.full_name || 'Class Authority',
     roleBadge: roleLabel,
-    subRoleLabel: customActive ? fullTitle : activeAuth ? authorProfile?.role || 'CR' : exLabel,
+    subRoleLabel,
     isVerified: activeAuth,
     hidePersonalIdentity: false,
     avatarUrl: getAuthorAvatarUrl(authorProfile)

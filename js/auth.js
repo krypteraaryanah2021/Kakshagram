@@ -22,7 +22,7 @@ import {
   supabase
 } from './config.js';
 import { initFeedModule, loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
-import { initInboxAndProfileModule, loadInboxTab, loadProfileTab } from './inbox.js';
+import { initInboxAndProfileModule, loadInboxTab, loadProfileTab, openProfileSavedTab } from './inbox.js';
 import { initAdminModule, openAdminModal, openCreateModal, refreshPendingApprovalBadge } from './admin.js';
 
 const VIEWS = ['view-login', 'view-onboarding', 'view-pending', 'view-app'];
@@ -413,44 +413,42 @@ function renderHeaderActions() {
   const rightContainer = document.getElementById('header-actions');
   if (!leftContainer || !rightContainer || !appState.profile) return;
 
-  if (isLevel2Unlocked()) {
-    const canCreatePostOrReel = hasAuthorityFlag('can_post') || hasAuthorityFlag('can_reel');
-    leftContainer.innerHTML = canCreatePostOrReel
-      ? `
-      <button id="btn-header-create" class="header-icon-btn" type="button" title="Create Post, Poll, or Reel" aria-label="Create Content">
-        <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
-      </button>
-    `
-      : `<div class="header-spacer" aria-hidden="true"></div>`;
+  leftContainer.innerHTML = `
+    <button id="btn-header-create" class="header-plain-btn" type="button" title="Create Notice or Reel" aria-label="Create Content">
+      <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+    </button>
+  `;
 
-    const unlocked3 = isLevel3Unlocked();
-    rightContainer.innerHTML = `
-      <button id="btn-header-lock-tier" class="tier-lock-pill ${unlocked3 ? 'tier-3' : ''}" type="button" title="Lock back to Level 1 Student View">
-        ${unlocked3 ? 'L3' : 'L2'} &middot; Lock
-      </button>
-      ${
-        unlocked3
-          ? `<button id="btn-header-admin" class="header-icon-btn" type="button" title="CR Master Control" aria-label="CR Master Control">
-              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
-              <span id="admin-pending-dot" class="badge-dot hidden"></span>
-            </button>`
-          : ''
+  rightContainer.innerHTML = `
+    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Activity &amp; Approvals" aria-label="Activity and Approvals">
+      <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+      <span id="admin-pending-dot" class="badge-dot hidden"></span>
+    </button>
+  `;
+
+  document.getElementById('btn-header-create')?.addEventListener('click', () => {
+    if (isLevel2Unlocked()) {
+      if (hasAuthorityFlag('can_post') || hasAuthorityFlag('can_reel')) {
+        openCreateModal(hasAuthorityFlag('can_post') ? 'post' : 'reel');
+      } else {
+        showToast('Posting permission is disabled for your account.', 'info');
       }
-    `;
+    } else if (isLevel2Eligible(appState.profile, appState.appConfig)) {
+      openTierUnlockModal(2);
+    } else {
+      showToast('Only CR, ACR, or BR can create notices.', 'info');
+    }
+  });
 
-    document.getElementById('btn-header-create')?.addEventListener('click', () => {
-      openCreateModal(hasAuthorityFlag('can_post') ? 'post' : 'reel');
-    });
-    document.getElementById('btn-header-lock-tier')?.addEventListener('click', lockToLevel1);
-    document.getElementById('btn-header-admin')?.addEventListener('click', () => openAdminModal());
-  } else {
-    leftContainer.innerHTML = `<div class="header-spacer" aria-hidden="true"></div>`;
-    rightContainer.innerHTML = `
-      <div class="k-logo-badge" title="Kakshagram Student View (Level 1)">
-        <div class="k-logo-badge-inner">K</div>
-      </div>
-    `;
-  }
+  document.getElementById('btn-header-admin')?.addEventListener('click', () => {
+    if (isLevel3Unlocked()) {
+      openAdminModal();
+    } else if (appState.profile?.role === 'CR') {
+      openTierUnlockModal(3);
+    } else {
+      openProfileSavedTab();
+    }
+  });
 }
 
 export function renderBottomNavAvatar() {
@@ -475,7 +473,7 @@ export function renderBottomNavAvatar() {
 export async function switchTab(tabName) {
   appState.activeTab = tabName;
 
-  document.querySelector('.top-header')?.classList.toggle('hidden', tabName === 'reels');
+  document.querySelector('.top-header')?.classList.toggle('hidden', tabName !== 'home');
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
