@@ -510,20 +510,6 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
   bindInstantRingClicks(bar);
 }
 
-  if (!cachedInstants.length) {
-    bar.innerHTML = `
-      <div class="instant-empty-pill" role="status">
-        <span class="instant-empty-dot" aria-hidden="true"></span>
-        <span>No active Instants</span>
-      </div>
-    `;
-    return;
-  }
-
-  bar.innerHTML = renderInstantItemsHtml(cachedInstants);
-  bindInstantRingClicks(bar);
-}
-
 /* ==================== STORIES BAR & 9:16 VIEWER ==================== */
 
 function renderStoriesBar() {
