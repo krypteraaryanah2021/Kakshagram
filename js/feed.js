@@ -43,6 +43,8 @@ const REEL_COMMENTS_STORAGE_KEY = 'kakshagram_reel_comments_v1';
 const REEL_EXTRAS_STORAGE_KEY = 'kakshagram_reel_extras_v1';
 const ARCHIVED_GRID_PAGE_SIZE = 12;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const HIGHLIGHTS_FALLBACK_KEY = 'kakshagram_highlights_local_v1';
 
 let cachedStories = [];
 let cachedPosts = [];
@@ -51,6 +53,8 @@ let lastSavedPosts = [];
 let cachedReels = [];
 let cachedBatchTimetable = [];
 let cachedInstants = [];
+let cachedHighlights = [];
+let activeViewerHighlight = null;
 let hasLoadedInstantsData = false;
 
 let cachedPollOptionsByPost = new Map();
@@ -359,111 +363,65 @@ function buildSmartInstants() {
     }
   }
 
-  // 2. Smart Timetable Instant for logged-in student's batch (B1 / B2 / B3) scoped by selectedSemester
-  const targetSem = getViewingSemesterLabel();
-  const scopedTimetable = cachedBatchTimetable.filter(
-    (s) => (s.semester || 'SY-C Semester 3') === targetSem
-  );
-  if (scopedTimetable.length > 0) {
-    const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
-    const dayIndex = now.getDay(); // 0=Sun .. 6=Sat
+  return instants;
+}
 
-    let ttSlide = null;
-    let ttInstantKey = null;
+function buildDailyTimetableCircularNote() {
+  const now = new Date();
+  const after6Pm = now.getHours() >= 18;
+  const dayIndex = now.getDay(); // 0=Sun..6=Sat
 
-    if (dayIndex === 6) {
-      // Saturday -> Show "Kal Holiday hai" card
-      ttInstantKey = `tt:${batchCode}:${todayKey}:sat-holiday`;
-      ttSlide = {
-        isInstant: true,
-        instantType: 'holiday',
-        headerRole: `${batchCode} Timetable`,
-        headerAvatarText: '📅',
-        created_at: now.toISOString(),
-        title: 'Kal Holiday hai',
-        subtitle: 'Sunday ahead — recharge and catch up on pending submissions.'
-      };
-    } else if (dayIndex === 0) {
-      // Sunday -> Show Monday's timetable for 24h
-      const mondayRows = scopedTimetable.filter((r) => r.day_of_week === 'Monday');
-      ttInstantKey = `tt:${batchCode}:${todayKey}:sun-monday`;
-      ttSlide = {
-        isInstant: true,
-        instantType: 'timetable',
-        headerRole: `${batchCode} Monday`,
-        headerAvatarText: '📅',
-        created_at: now.toISOString(),
-        title: `Monday's Timetable (${batchCode})`,
-        rows: mondayRows
-      };
+  let targetDayIndex = dayIndex;
+  let noteTagLabel = '';
+
+  if (!after6Pm) {
+    if (dayIndex === 0) {
+      targetDayIndex = 1;
+      noteTagLabel = 'Next • Mon';
     } else {
-      // Monday-Friday
-      const todayName = DAY_NAMES[dayIndex];
-      const todayRows = scopedTimetable.filter((r) => r.day_of_week === todayName);
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
-
-      let maxEndMinutes = null;
-      todayRows.forEach((slot) => {
-        const endMin = getSlotEndMinutes(slot);
-        if (endMin !== null && (maxEndMinutes === null || endMin > maxEndMinutes)) {
-          maxEndMinutes = endMin;
-        }
-      });
-
-      const todayEnded = todayRows.length > 0 && maxEndMinutes !== null && nowMinutes >= maxEndMinutes;
-
-      if (todayEnded) {
-        const tomorrowName = DAY_NAMES[dayIndex + 1];
-        const tomorrowRows = scopedTimetable.filter((r) => r.day_of_week === tomorrowName);
-        ttInstantKey = `tt:${batchCode}:${todayKey}:tomorrow-${tomorrowName}`;
-
-        if (tomorrowName === 'Saturday' && tomorrowRows.length === 0) {
-          ttSlide = {
-            isInstant: true,
-            instantType: 'holiday',
-            headerRole: `${batchCode} Tomorrow`,
-            headerAvatarText: '📅',
-            created_at: now.toISOString(),
-            title: 'Kal Holiday hai',
-            subtitle: 'Classes have wrapped up for the week!'
-          };
-        } else {
-          ttSlide = {
-            isInstant: true,
-            instantType: 'timetable',
-            headerRole: `${batchCode} ${tomorrowName}`,
-            headerAvatarText: '📅',
-            created_at: now.toISOString(),
-            title: `Tomorrow's Timetable (${tomorrowName})`,
-            rows: tomorrowRows
-          };
-        }
-      } else if (todayRows.length > 0) {
-        ttInstantKey = `tt:${batchCode}:${todayKey}:today-${todayName}`;
-        ttSlide = {
-          isInstant: true,
-          instantType: 'timetable',
-          headerRole: `${batchCode} Today`,
-          headerAvatarText: '📅',
-          created_at: now.toISOString(),
-          title: `Today's Timetable (${todayName})`,
-          rows: todayRows
-        };
-      }
+      targetDayIndex = dayIndex;
+      noteTagLabel = `Today • ${SHORT_DAYS[targetDayIndex]}`;
     }
-
-    if (ttSlide && ttInstantKey && !isInstantViewed(ttInstantKey)) {
-      instants.push({
-        key: ttInstantKey,
-        barLabel: 'Timetable',
-        badgeText: '📅',
-        headerRole: ttSlide.headerRole,
-        slides: [ttSlide]
-      });
+  } else {
+    const tomorrowIdx = (dayIndex + 1) % 7;
+    if (tomorrowIdx === 0) {
+      targetDayIndex = 1;
+      noteTagLabel = 'Next • Mon';
+    } else {
+      targetDayIndex = tomorrowIdx;
+      noteTagLabel = `Tomorrow • ${SHORT_DAYS[targetDayIndex]}`;
     }
   }
 
-  return instants;
+  const deltaDays = targetDayIndex === dayIndex && !after6Pm ? 0 : ((targetDayIndex - dayIndex + 7) % 7 || 7);
+  const targetDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + deltaDays);
+  const targetDateKey = getLocalDateKey(targetDate);
+  const targetDayName = DAY_NAMES[targetDayIndex];
+
+  const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
+  const myBatchId = appState.profile?.batch_id;
+  const targetSem = getViewingSemesterLabel();
+
+  const rows = cachedBatchTimetable.filter(
+    (s) =>
+      (s.semester || 'SY-C Semester 3') === targetSem &&
+      s.day_of_week === targetDayName &&
+      (s.batch_id === null || s.batch_id === undefined || s.batch_id === myBatchId)
+  );
+
+  const viewedKey = `tt_daily:${batchCode}:${targetSem}:${targetDateKey}:${targetDayName}`;
+  const isViewed = isInstantViewed(viewedKey);
+  const firstPreview = rows[0] ? `${rows[0].time_slot} ${rows[0].subject}` : 'No classes';
+
+  return {
+    key: viewedKey,
+    isViewed,
+    noteTagLabel,
+    targetDayName,
+    batchCode,
+    rows,
+    bubbleText: `${noteTagLabel}: ${firstPreview}`
+  };
 }
 
 function renderInstantItemsHtml(instants) {
@@ -641,8 +599,13 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
   const bar = document.getElementById('inbox-instants-bar');
   if (!bar || !supabase || !appState.profile?.is_approved) return;
 
+  const myBatchId = appState.profile.batch_id;
   if (forceRefresh || !hasLoadedInstantsData) {
     try {
+      const ttQuery = myBatchId
+        ? supabase.from('timetable').select('*').or(`batch_id.is.null,batch_id.eq.${myBatchId}`).order('time_slot', { ascending: true })
+        : supabase.from('timetable').select('*').is('batch_id', null).order('time_slot', { ascending: true });
+
       const [postsRes, ttRes] = await Promise.all([
         supabase
           .from('posts')
@@ -651,11 +614,7 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
           .eq('is_archived', false)
           .order('created_at', { ascending: false })
           .limit(60),
-        supabase
-          .from('timetable')
-          .select('*')
-          .eq('batch_id', appState.profile.batch_id)
-          .order('time_slot', { ascending: true }),
+        ttQuery,
         loadAppConfigCache(),
         loadProfilesCache()
       ]);
@@ -669,6 +628,19 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
       // Fallback to cached state if offline
     }
   }
+
+  const dailyTtNote = buildDailyTimetableCircularNote();
+  const ttRingColor = dailyTtNote.isViewed ? '#475569' : '#FF9933';
+  const ttNoteHtml = `
+    <button id="btn-inbox-timetable-note" class="ig-note-item" type="button" role="listitem" aria-label="${escapeHtml(dailyTtNote.noteTagLabel)} Timetable">
+      <div class="ig-note-bubble">${escapeHtml(dailyTtNote.noteTagLabel)}</div>
+      <div class="ig-note-avatar-wrap" style="border-color: ${ttRingColor}; border-width: 2.5px;">
+        <span style="font-size: 20px;">📅</span>
+        <span class="ig-note-pos-badge" style="background: ${dailyTtNote.isViewed ? '#475569' : '#FF9933'}; color: ${dailyTtNote.isViewed ? '#f8fafc' : '#111827'};">${escapeHtml(dailyTtNote.batchCode)}</span>
+      </div>
+      <span class="ig-note-label">${escapeHtml(dailyTtNote.noteTagLabel)}</span>
+    </button>
+  `;
 
   cachedInstants = buildSmartInstants();
   const liveNotesHtml = getLiveLectureNotesHtml();
@@ -690,18 +662,29 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
     })
     .join('');
 
-  if (!liveNotesHtml && !instantsHtml) {
-    bar.innerHTML = `
-      <div class="instant-empty-pill" role="status">
-        <span class="instant-empty-dot" aria-hidden="true"></span>
-        <span>No live notes right now</span>
-      </div>
-    `;
-    return;
-  }
-
-  bar.innerHTML = liveNotesHtml + instantsHtml;
+  bar.innerHTML = ttNoteHtml + liveNotesHtml + instantsHtml;
   document.getElementById('btn-open-live-update')?.addEventListener('click', openLiveUpdateModal);
+  document.getElementById('btn-inbox-timetable-note')?.addEventListener('click', () => {
+    markInstantViewed(dailyTtNote.key);
+    activeViewerHighlight = null;
+    viewerIsInstant = true;
+    viewerInstantKey = null; // Never hide on close; persists in muted slate #475569
+    viewerSlides = [
+      {
+        isInstant: true,
+        instantType: 'timetable',
+        headerRole: `${dailyTtNote.noteTagLabel} (${dailyTtNote.batchCode})`,
+        headerAvatarText: '📅',
+        created_at: new Date().toISOString(),
+        title: `${dailyTtNote.noteTagLabel} · ${dailyTtNote.targetDayName} (${dailyTtNote.batchCode})`,
+        rows: dailyTtNote.rows
+      }
+    ];
+    viewerIndex = 0;
+    renderViewerSlide();
+    openModal('modal-story');
+    renderInboxInstantsBar(false);
+  });
   bindInstantRingClicks(bar);
 }
 
@@ -773,6 +756,7 @@ function stopViewerTimer() {
 }
 
 function getSlideDurationMs(slide) {
+  if (slide?.isHighlight) return 14000;
   return slide?.isInstant ? 8000 : 6000;
 }
 
@@ -835,11 +819,95 @@ function renderViewerSlide() {
   const metaEl = document.getElementById('story-author-meta');
   const editBtn = document.getElementById('btn-story-edit');
   const deleteBtn = document.getElementById('btn-story-delete');
+  const hlAddCardBtn = document.getElementById('btn-highlight-add-card');
+  const hlDeleteBtn = document.getElementById('btn-highlight-delete');
   const bottomBarEl = document.getElementById('story-bottom-bar');
   const mandalaFrameEl = document.getElementById('story-mandala-frame');
 
-  if (slide.isInstant) {
+  if (slide.isHighlight) {
+    mandalaFrameEl?.classList.remove('hidden');
+    editBtn?.classList.add('hidden');
+    deleteBtn?.classList.add('hidden');
+    bottomBarEl?.classList.add('hidden');
+    const canEditHl = isLevel2Unlocked();
+    hlAddCardBtn?.classList.toggle('hidden', !canEditHl);
+    hlDeleteBtn?.classList.toggle('hidden', !canEditHl);
+
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <div class="story-header-avatar" style="background: linear-gradient(135deg, #FF9933, #F59E0B); color: #111827; font-size: 11px;">${escapeHtml(slide.highlightBadge || 'HL')}</div>
+        <div class="story-header-text">
+          <strong>${escapeHtml(slide.highlightTitle || 'Highlight')}</strong>
+          <span class="story-header-time">${slide.cardCount ? `${slide.cardIndex + 1} / ${slide.cardCount}` : 'Empty'}</span>
+        </div>
+      `;
+    }
+
+    const bodyEl = document.getElementById('story-viewer-body');
+    if (bodyEl) {
+      const card = slide.card;
+      if (!card) {
+        bodyEl.innerHTML = `
+          <div class="highlight-card-box" style="text-align: center;">
+            <div class="white-poster-title" style="font-size: 18px;">No cards saved yet</div>
+            <p class="muted-text" style="color: #475569; font-size: 13px;">${canEditHl ? 'Tap "+ Card" above to add a GCR code or Lab Manual submission date.' : 'Authorities will pin quick-reference cards here.'}</p>
+          </div>
+        `;
+      } else {
+        const colors = getSubjectPillColors(card.subject_code || 'General');
+        const safeDrive = sanitizeExternalUrl(card.drive_url);
+        bodyEl.innerHTML = `
+          <div class="highlight-card-box">
+            <div class="white-poster-top-row" style="margin-bottom: 4px;">
+              <span class="subject-tag-pill" style="background:${colors.bg};color:${colors.text};">#${escapeHtml(card.subject_code || 'INFO')}</span>
+              ${canEditHl ? `<button type="button" id="btn-hl-remove-card" class="btn btn-danger btn-xs" style="padding: 3px 8px;">Remove</button>` : ''}
+            </div>
+            <div class="white-poster-title" style="font-size: 19px; margin-bottom: 2px;">${escapeHtml(card.title || card.subject_code || 'Reference')}</div>
+            ${
+              card.gcr_code
+                ? `<div class="highlight-gcr-box">
+                    <div>
+                      <div style="font-size: 10.5px; font-weight: 700; color: #475569; text-transform: uppercase;">GCR Class Code</div>
+                      <div class="highlight-gcr-code">${escapeHtml(card.gcr_code)}</div>
+                    </div>
+                    <button type="button" id="btn-copy-hl-gcr" class="btn btn-saffron btn-xs">Copy</button>
+                  </div>`
+                : ''
+            }
+            ${
+              card.submission_date
+                ? `<div style="padding: 8px 10px; border-radius: 8px; background: #fffbeb; border: 1px solid #fcd34d; color: #92400e; font-size: 13px; font-weight: 700;">
+                    Lab Submission: ${escapeHtml(card.submission_date)}
+                  </div>`
+                : ''
+            }
+            ${card.note ? `<div class="white-poster-instructions" style="font-size: 13.5px;">${escapeHtml(card.note)}</div>` : ''}
+            ${
+              safeDrive
+                ? `<a class="btn btn-primary btn-sm" href="${escapeHtml(safeDrive)}" target="_blank" rel="noopener noreferrer" style="text-decoration: none; text-align: center;">Open in Drive</a>`
+                : ''
+            }
+          </div>
+        `;
+
+        document.getElementById('btn-copy-hl-gcr')?.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(String(card.gcr_code));
+            showToast(`Copied GCR code: ${card.gcr_code}`, 'success');
+          } catch {
+            showToast('Could not copy automatically.', 'error');
+          }
+        });
+
+        document.getElementById('btn-hl-remove-card')?.addEventListener('click', async () => {
+          await removeHighlightCardByIndex(slide.highlightId, slide.cardIndex);
+        });
+      }
+    }
+  } else if (slide.isInstant) {
     mandalaFrameEl?.classList.add('hidden');
+    hlAddCardBtn?.classList.add('hidden');
+    hlDeleteBtn?.classList.add('hidden');
     editBtn?.classList.add('hidden');
     deleteBtn?.classList.add('hidden');
     bottomBarEl?.classList.add('hidden');
@@ -916,6 +984,8 @@ function renderViewerSlide() {
   } else {
     // User-posted Announcement Story (CR / ACR / BR / Custom Amātya)
     mandalaFrameEl?.classList.remove('hidden');
+    hlAddCardBtn?.classList.add('hidden');
+    hlDeleteBtn?.classList.add('hidden');
     const identity = getAuthorDisplayIdentity(slide.profiles, appState.appConfig);
     const authorName = identity.displayName;
     const isVerified = identity.isVerified;
@@ -1021,6 +1091,7 @@ function advanceStorySlide(delta) {
 function openInstantViewer(instantIdx) {
   const instant = cachedInstants[instantIdx];
   if (!instant) return;
+  activeViewerHighlight = null;
   viewerIsInstant = true;
   viewerInstantKey = instant.key;
   viewerSlides = instant.slides;
@@ -1031,6 +1102,7 @@ function openInstantViewer(instantIdx) {
 
 function openUserStoryViewer(storyIdx) {
   if (!cachedStories.length) return;
+  activeViewerHighlight = null;
   viewerIsInstant = false;
   viewerInstantKey = null;
   viewerSlides = cachedStories;
@@ -1042,6 +1114,7 @@ function openUserStoryViewer(storyIdx) {
 function handleStoryModalClosed() {
   stopViewerTimer();
   viewerPaused = false;
+  activeViewerHighlight = null;
   if (viewerIsInstant && viewerInstantKey) {
     markInstantViewed(viewerInstantKey);
     viewerIsInstant = false;
@@ -1049,6 +1122,166 @@ function handleStoryModalClosed() {
     renderStoriesBar();
     renderInboxInstantsBar(false);
   }
+}
+
+/* ==================== PROFILE STORY HIGHLIGHTS (GCR CODES / LAB MANUALS) ==================== */
+
+function readLocalHighlightsCache() {
+  try {
+    const raw = localStorage.getItem(HIGHLIGHTS_FALLBACK_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalHighlightsCache(items) {
+  try {
+    localStorage.setItem(HIGHLIGHTS_FALLBACK_KEY, JSON.stringify(items || []));
+  } catch {
+    // Ignore
+  }
+}
+
+async function saveHighlightCardsUpdate(highlightId, nextCards) {
+  if (!supabase) return;
+  setLoading(true);
+  try {
+    const { error } = await supabase
+      .from('story_highlights')
+      .update({ cards: nextCards })
+      .eq('id', highlightId);
+    if (error) throw error;
+    await loadProfileHighlights();
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function removeHighlightCardByIndex(highlightId, cardIndex) {
+  const hl = cachedHighlights.find((h) => String(h.id) === String(highlightId));
+  if (!hl) return;
+  if (!window.confirm('Remove this card from Highlight?')) return;
+  const currentCards = Array.isArray(hl.cards) ? hl.cards : [];
+  const nextCards = currentCards.filter((_, i) => i !== cardIndex);
+  try {
+    await saveHighlightCardsUpdate(hl.id, nextCards);
+    const updated = cachedHighlights.find((h) => String(h.id) === String(highlightId));
+    if (updated) {
+      openHighlightViewer(updated, Math.max(0, Math.min(cardIndex, nextCards.length - 1)));
+    } else {
+      closeModal('modal-story');
+    }
+    showToast('Card removed.', 'info');
+  } catch (err) {
+    showToast(err.message || 'Could not remove card.', 'error');
+  }
+}
+
+function openHighlightViewer(hl, startIndex = 0) {
+  if (!hl) return;
+  activeViewerHighlight = hl;
+  viewerIsInstant = false;
+  viewerInstantKey = null;
+
+  const badge = hl.badge_text || hl.icon || String(hl.title || 'HL').slice(0, 3).toUpperCase();
+  const cards = Array.isArray(hl.cards) ? hl.cards : [];
+  viewerSlides = cards.length
+    ? cards.map((card, cardIndex) => ({
+        isHighlight: true,
+        highlightId: hl.id,
+        highlightTitle: hl.title,
+        highlightBadge: badge,
+        card,
+        cardIndex,
+        cardCount: cards.length
+      }))
+    : [
+        {
+          isHighlight: true,
+          highlightId: hl.id,
+          highlightTitle: hl.title,
+          highlightBadge: badge,
+          card: null,
+          cardIndex: 0,
+          cardCount: 0
+        }
+      ];
+  viewerIndex = Math.max(0, Math.min(startIndex, viewerSlides.length - 1));
+  renderViewerSlide();
+  openModal('modal-story');
+}
+
+function renderProfileHighlightsBar() {
+  const host = document.getElementById('profile-highlights-section');
+  if (!host) return;
+
+  const canManage = isLevel2Unlocked();
+  if (!canManage && !cachedHighlights.length) {
+    host.innerHTML = '';
+    return;
+  }
+
+  const addBtnHtml = canManage
+    ? `<button id="btn-add-highlight" class="highlight-item" type="button" aria-label="New Story Highlight">
+        <div class="highlight-ring is-add">
+          <div class="highlight-circle-inner">+</div>
+        </div>
+        <span class="highlight-title">+ New</span>
+      </button>`
+    : '';
+
+  const circlesHtml = cachedHighlights
+    .map((hl, idx) => {
+      const badge = hl.badge_text || hl.icon || String(hl.title || 'HL').slice(0, 3).toUpperCase();
+      return `
+        <button class="highlight-item" type="button" data-open-highlight="${idx}" aria-label="Open ${escapeHtml(hl.title)}">
+          <div class="highlight-ring">
+            <div class="highlight-circle-inner">${escapeHtml(badge)}</div>
+          </div>
+          <span class="highlight-title">${escapeHtml(hl.title)}</span>
+        </button>
+      `;
+    })
+    .join('');
+
+  host.innerHTML = `<div class="highlights-bar">${addBtnHtml}${circlesHtml}</div>`;
+
+  document.getElementById('btn-add-highlight')?.addEventListener('click', () => {
+    document.getElementById('form-highlight-create')?.reset();
+    openModal('modal-highlight-create');
+  });
+
+  host.querySelectorAll('[data-open-highlight]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const hl = cachedHighlights[Number(btn.dataset.openHighlight)];
+      if (hl) openHighlightViewer(hl, 0);
+    });
+  });
+}
+
+export async function loadProfileHighlights() {
+  if (!supabase || !appState.profile?.is_approved) return;
+
+  const selectedSem = getViewingSemesterLabel();
+  try {
+    const { data, error } = await supabase
+      .from('story_highlights')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (error) {
+      cachedHighlights = readLocalHighlightsCache().filter((h) => !h.semester || h.semester === selectedSem);
+    } else {
+      const rows = (data || []).filter((h) => !h.semester || h.semester === selectedSem);
+      cachedHighlights = rows;
+      writeLocalHighlightsCache(rows);
+    }
+  } catch {
+    cachedHighlights = readLocalHighlightsCache().filter((h) => !h.semester || h.semester === selectedSem);
+  }
+  renderProfileHighlightsBar();
 }
 
 /* ==================== CR COMPLIANCE TRACKERS (HOME) ==================== */
@@ -2149,6 +2382,56 @@ function renderPostCardHtml(post) {
         </a>`
       : '';
 
+  const rawSlides = Array.isArray(post.slides)
+    ? post.slides.filter((s) => s && (String(s.title || '').trim() || String(s.instructions || '').trim()))
+    : [];
+  const isCarousel = rawSlides.length >= 2;
+
+  const renderWhitePosterPanel = ({ slideTitle, slideInstructionsHtml, slideCounterText = '' }) => `
+    <div class="post-white-panel ${isCarousel ? 'poster-carousel-slide' : ''}">
+      <div class="white-poster-top-row">
+        <span class="subject-tag-pill" style="background:${subjectColors.bg};color:${subjectColors.text};">#${escapeHtml(subjectTag)}</span>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span class="white-poster-batch-pill">${escapeHtml(batchPillLabel)}</span>
+          ${slideCounterText ? `<span class="white-poster-slide-counter">${escapeHtml(slideCounterText)}</span>` : ''}
+        </div>
+      </div>
+      ${slideTitle ? `<div class="white-poster-title">${escapeHtml(slideTitle)}</div>` : ''}
+      ${slideInstructionsHtml ? `<div class="white-poster-instructions">${slideInstructionsHtml}</div>` : ''}
+      ${
+        post.deadline_at
+          ? `<div class="white-poster-deadline-meta">Due ${escapeHtml(new Date(post.deadline_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div>`
+          : ''
+      }
+    </div>
+  `;
+
+  const posterContentHtml = isCarousel
+    ? `<div class="poster-carousel-wrap" data-carousel-post="${post.id}">
+        <div class="poster-carousel-track" data-carousel-track>
+          ${rawSlides
+            .map((sl, idx) =>
+              renderWhitePosterPanel({
+                slideTitle: sl.title || (idx === 0 ? post.title : ''),
+                slideInstructionsHtml: formatPosterInstructionsHtml(sl.instructions || (idx === 0 ? posterInstructionsText : '')),
+                slideCounterText: `${idx + 1}/${rawSlides.length}`
+              })
+            )
+            .join('')}
+        </div>
+        <button type="button" class="carousel-nav-btn carousel-prev" data-carousel-prev aria-label="Previous slide">&lsaquo;</button>
+        <button type="button" class="carousel-nav-btn carousel-next" data-carousel-next aria-label="Next slide">&rsaquo;</button>
+      </div>
+      <div class="poster-carousel-dots" data-carousel-dots-for="${post.id}">
+        ${rawSlides
+          .map((_, idx) => `<button type="button" class="carousel-dot ${idx === 0 ? 'active' : ''}" data-carousel-dot="${idx}" aria-label="Slide ${idx + 1}"></button>`)
+          .join('')}
+      </div>`
+    : renderWhitePosterPanel({
+        slideTitle: post.title,
+        slideInstructionsHtml: posterInstructionsHtml
+      });
+
   return `
     <article class="post-card" data-post-id="${post.id}">
       <div class="post-header">
@@ -2173,19 +2456,7 @@ function renderPostCardHtml(post) {
         </div>
       </div>
 
-      <div class="post-white-panel">
-        <div class="white-poster-top-row">
-          <span class="subject-tag-pill" style="background:${subjectColors.bg};color:${subjectColors.text};">#${escapeHtml(subjectTag)}</span>
-          <span class="white-poster-batch-pill">${escapeHtml(batchPillLabel)}</span>
-        </div>
-        ${post.title ? `<div class="white-poster-title">${escapeHtml(post.title)}</div>` : ''}
-        ${posterInstructionsHtml ? `<div class="white-poster-instructions">${posterInstructionsHtml}</div>` : ''}
-        ${
-          post.deadline_at
-            ? `<div class="white-poster-deadline-meta">Due ${escapeHtml(new Date(post.deadline_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }))}</div>`
-            : ''
-        }
-      </div>
+      ${posterContentHtml}
 
       ${
         posterUrl
@@ -2350,6 +2621,40 @@ function bindPostCardActions(containerEl, postsSource) {
       await deletePostById(id);
     });
   });
+
+  containerEl.querySelectorAll('[data-carousel-post]').forEach((wrap) => {
+    const postId = wrap.dataset.carouselPost;
+    const track = wrap.querySelector('[data-carousel-track]');
+    const dotsWrap = containerEl.querySelector(`[data-carousel-dots-for="${postId}"]`);
+    if (!track) return;
+
+    const syncDots = () => {
+      const width = track.clientWidth || 1;
+      const activeIdx = Math.round(track.scrollLeft / width);
+      dotsWrap?.querySelectorAll('[data-carousel-dot]').forEach((dot, idx) => {
+        dot.classList.toggle('active', idx === activeIdx);
+      });
+    };
+
+    let scrollRaf = null;
+    track.addEventListener('scroll', () => {
+      if (scrollRaf !== null) cancelAnimationFrame(scrollRaf);
+      scrollRaf = requestAnimationFrame(syncDots);
+    });
+
+    wrap.querySelector('[data-carousel-prev]')?.addEventListener('click', () => {
+      track.scrollBy({ left: -(track.clientWidth || 320), behavior: 'smooth' });
+    });
+    wrap.querySelector('[data-carousel-next]')?.addEventListener('click', () => {
+      track.scrollBy({ left: track.clientWidth || 320, behavior: 'smooth' });
+    });
+    dotsWrap?.querySelectorAll('[data-carousel-dot]').forEach((dot) => {
+      dot.addEventListener('click', () => {
+        const idx = Number(dot.dataset.carouselDot || 0);
+        track.scrollTo({ left: idx * (track.clientWidth || 320), behavior: 'smooth' });
+      });
+    });
+  });
 }
 
 async function deletePostById(postId) {
@@ -2379,6 +2684,10 @@ export async function loadHomeFeed() {
     const nowIso = new Date().toISOString();
     const myBatchId = appState.profile.batch_id;
 
+    const ttQuery = myBatchId
+      ? supabase.from('timetable').select('*').or(`batch_id.is.null,batch_id.eq.${myBatchId}`).order('time_slot', { ascending: true })
+      : supabase.from('timetable').select('*').is('batch_id', null).order('time_slot', { ascending: true });
+
     const [storiesRes, postsRes, timetableRes, tasksRes, myCompRes] = await Promise.all([
       supabase
         .from('posts')
@@ -2393,11 +2702,7 @@ export async function loadHomeFeed() {
         .eq('is_archived', false)
         .order('created_at', { ascending: false })
         .limit(60),
-      supabase
-        .from('timetable')
-        .select('*')
-        .eq('batch_id', myBatchId)
-        .order('time_slot', { ascending: true }),
+      ttQuery,
       supabase
         .from('cr_tasks')
         .select('*')
@@ -3096,7 +3401,7 @@ export function initFeedModule() {
   const stage = document.getElementById('story-stage');
   if (stage) {
     const isInteractiveTarget = (target) =>
-      Boolean(target.closest('button, a, .story-top-chrome, .story-bottom-bar'));
+      Boolean(target.closest('button, a, .story-top-chrome, .story-bottom-bar, .highlight-gcr-box'));
 
     stage.addEventListener('pointerdown', (event) => {
       if (isInteractiveTarget(event.target)) return;
@@ -3131,6 +3436,8 @@ export function initFeedModule() {
   window.addEventListener('kakshagram:modal-closed', (event) => {
     if (event.detail?.modalId === 'modal-story') {
       handleStoryModalClosed();
+    } else if (event.detail?.modalId === 'modal-highlight-card' && activeViewerHighlight) {
+      viewerPaused = false;
     }
   });
 
@@ -3157,6 +3464,111 @@ export function initFeedModule() {
       showToast(err.message || 'Could not delete story.', 'error');
     } finally {
       setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-highlight-add-card')?.addEventListener('click', () => {
+    if (!activeViewerHighlight || !isLevel2Unlocked()) return;
+    viewerPaused = true;
+    const form = document.getElementById('form-highlight-card');
+    form?.reset();
+    const idInp = document.getElementById('hl-card-highlight-id');
+    const lbl = document.getElementById('hl-card-parent-label');
+    if (idInp) idInp.value = String(activeViewerHighlight.id);
+    if (lbl) lbl.textContent = `Adding card to ${activeViewerHighlight.title}`;
+    openModal('modal-highlight-card');
+  });
+
+  document.getElementById('btn-highlight-delete')?.addEventListener('click', async () => {
+    if (!activeViewerHighlight || !isLevel2Unlocked() || !supabase) return;
+    if (!window.confirm(`Delete Highlight "${activeViewerHighlight.title}" and all its cards?`)) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase.from('story_highlights').delete().eq('id', activeViewerHighlight.id);
+      if (error) throw error;
+      closeModal('modal-story');
+      showToast('Highlight deleted.', 'info');
+      await loadProfileHighlights();
+    } catch (err) {
+      showToast(err.message || 'Could not delete highlight.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-highlight-create')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel2Unlocked() || !supabase || !appState.profile) return;
+    const title = document.getElementById('hl-title-input')?.value.trim() || '';
+    const badge = (document.getElementById('hl-badge-input')?.value.trim() || title.slice(0, 3)).toUpperCase();
+    if (!title) return;
+
+    setLoading(true);
+    try {
+      const payload = {
+        semester: getViewingSemesterLabel(),
+        title,
+        badge_text: badge,
+        icon: badge,
+        cards: [],
+        created_by: appState.profile.id
+      };
+      let res = await supabase.from('story_highlights').insert(payload).select('*').single();
+      for (let attempt = 0; attempt < 4 && res.error; attempt += 1) {
+        const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+        if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(payload, missingCol[1])) {
+          delete payload[missingCol[1]];
+          res = await supabase.from('story_highlights').insert(payload).select('*').single();
+          continue;
+        }
+        break;
+      }
+      if (res.error) throw res.error;
+
+      closeModal('modal-highlight-create');
+      showToast('Highlight created!', 'success');
+      await loadProfileHighlights();
+      if (res.data) openHighlightViewer(res.data, 0);
+    } catch (err) {
+      showToast(err.message || 'Could not create highlight.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('form-highlight-card')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!isLevel2Unlocked() || !supabase) return;
+    const hlId = document.getElementById('hl-card-highlight-id')?.value || '';
+    const hl = cachedHighlights.find((h) => String(h.id) === String(hlId));
+    if (!hl) return;
+
+    const subject_code = document.getElementById('hl-card-subject')?.value.trim() || 'INFO';
+    const title = document.getElementById('hl-card-title-inp')?.value.trim() || subject_code;
+    const gcr_code = document.getElementById('hl-card-gcr')?.value.trim() || '';
+    const submission_date = document.getElementById('hl-card-subdate')?.value.trim() || '';
+    const rawDrive = document.getElementById('hl-card-drive')?.value.trim() || '';
+    const drive_url = rawDrive ? sanitizeExternalUrl(rawDrive) : '';
+    const note = document.getElementById('hl-card-note')?.value.trim() || '';
+
+    if (rawDrive && !drive_url) {
+      showToast('Drive link must start with https:// or http://.', 'error');
+      return;
+    }
+
+    const nextCards = [
+      ...(Array.isArray(hl.cards) ? hl.cards : []),
+      { id: String(Date.now()), subject_code, title, gcr_code, submission_date, drive_url, note }
+    ];
+
+    try {
+      await saveHighlightCardsUpdate(hl.id, nextCards);
+      closeModal('modal-highlight-card');
+      showToast('Card added to Highlight!', 'success');
+      const updated = cachedHighlights.find((h) => String(h.id) === String(hl.id));
+      if (updated) openHighlightViewer(updated, nextCards.length - 1);
+    } catch (err) {
+      showToast(err.message || 'Could not save highlight card.', 'error');
     }
   });
 

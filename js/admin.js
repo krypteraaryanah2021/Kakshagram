@@ -142,6 +142,7 @@ function setCreateTypeUI(type) {
   const isPost = type === 'post';
   document.getElementById('create-batch-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-body-group')?.classList.toggle('hidden', isReel);
+  document.getElementById('create-carousel-slides-wrap')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-description-group')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-share-attach-box')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-drive-group')?.classList.toggle('hidden', isReel);
@@ -155,6 +156,54 @@ function setCreateTypeUI(type) {
   const ytInput = document.getElementById('create-youtube-input');
   if (bodyInput) bodyInput.required = !isReel;
   if (ytInput) ytInput.required = isReel;
+}
+
+function renderExtraSlidesInputs(extraSlides = []) {
+  const listEl = document.getElementById('create-extra-slides-list');
+  if (!listEl) return;
+  const rows = Array.isArray(extraSlides) ? extraSlides : [];
+
+  listEl.innerHTML = rows
+    .map(
+      (slide, idx) => `
+      <div class="composer-slide-card" data-extra-slide-idx="${idx}">
+        <div class="panel-title-row" style="margin-bottom: 0;">
+          <span class="filter-label" style="margin-bottom: 0;">Slide ${idx + 2}</span>
+          <button type="button" class="btn btn-danger btn-xs" data-remove-extra-slide="${idx}">&times;</button>
+        </div>
+        <input
+          type="text"
+          class="create-extra-slide-title"
+          maxlength="160"
+          placeholder="Slide ${idx + 2} Title"
+          value="${escapeHtml(slide.title || '')}"
+        />
+        <textarea
+          rows="3"
+          class="create-extra-slide-instructions"
+          maxlength="2500"
+          placeholder="Slide ${idx + 2} Poster Instructions (- item or paragraph)..."
+        >${escapeHtml(slide.instructions || '')}</textarea>
+      </div>
+    `
+    )
+    .join('');
+
+  listEl.querySelectorAll('[data-remove-extra-slide]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.removeExtraSlide);
+      const current = collectExtraSlidesInputs();
+      current.splice(idx, 1);
+      renderExtraSlidesInputs(current);
+    });
+  });
+}
+
+function collectExtraSlidesInputs() {
+  return Array.from(document.querySelectorAll('#create-extra-slides-list .composer-slide-card')).map((card) => ({
+    title: (card.querySelector('.create-extra-slide-title')?.value || '').trim(),
+    instructions: (card.querySelector('.create-extra-slide-instructions')?.value || '').trim()
+  }));
 }
 
 function resetPollInputs() {
@@ -200,6 +249,7 @@ export function openCreateModal(type = 'post', existingItem = null) {
   const form = document.getElementById('form-create-content');
   form?.reset();
   resetPollInputs();
+  renderExtraSlidesInputs([]);
   setShareStatusBadge('', '');
   document.getElementById('btn-create-attach-file')?.classList.remove('is-highlighted');
   const shareFileInput = document.getElementById('create-share-file-input');
@@ -246,6 +296,15 @@ export function openCreateModal(type = 'post', existingItem = null) {
       document.getElementById('create-cta-label').value = existingItem.cta_label || '';
       document.getElementById('create-cta-url').value = existingItem.link_url || existingItem.cta_url || '';
       document.getElementById('create-deadline-at').value = toLocalDatetimeInputValue(existingItem.deadline_at);
+
+      if (Array.isArray(existingItem.slides) && existingItem.slides.length > 1) {
+        const s0 = existingItem.slides[0] || {};
+        if (s0.title) document.getElementById('create-title').value = s0.title;
+        if (s0.instructions) document.getElementById('create-body').value = s0.instructions;
+        renderExtraSlidesInputs(existingItem.slides.slice(1));
+      } else {
+        renderExtraSlidesInputs([]);
+      }
 
       if (Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
         const toggle = document.getElementById('create-poll-toggle');
@@ -945,6 +1004,13 @@ async function handleCreateSubmit(event) {
       return;
     }
 
+    const extraSlidesRaw = contentType === 'post' ? collectExtraSlidesInputs() : [];
+    const extraSlidesValid = extraSlidesRaw.filter((s) => s.title || s.instructions);
+    const slidesJson =
+      contentType === 'post' && extraSlidesValid.length > 0
+        ? [{ title, instructions }, ...extraSlidesValid]
+        : null;
+
     if (editId) {
       const postId = /^\d+$/.test(String(editId).trim()) ? Number(editId) : String(editId).trim();
       const updatePayload = {
@@ -952,6 +1018,7 @@ async function handleCreateSubmit(event) {
         instructions,
         body: instructions,
         description: extraDescription,
+        slides: slidesJson,
         subject_tag: subjectTag,
         drive_url: driveUrl,
         image_url: imageUrl,
@@ -980,6 +1047,7 @@ async function handleCreateSubmit(event) {
         instructions,
         body: instructions,
         description: extraDescription,
+        slides: slidesJson,
         subject_tag: subjectTag,
         drive_url: driveUrl,
         image_url: imageUrl,
@@ -2795,6 +2863,16 @@ export function initAdminModule() {
   document.getElementById('btn-cancel-create-tracker')?.addEventListener('click', () => {
     document.getElementById('form-create-tracker')?.reset();
     document.getElementById('tracker-create-form-wrap')?.classList.add('hidden');
+  });
+
+  document.getElementById('btn-add-post-slide')?.addEventListener('click', () => {
+    const current = collectExtraSlidesInputs();
+    if (current.length >= 9) {
+      showToast('Maximum 10 slides allowed per carousel post.', 'info');
+      return;
+    }
+    current.push({ title: '', instructions: '' });
+    renderExtraSlidesInputs(current);
   });
 
   document.getElementById('btn-copy-pending-wa')?.addEventListener('click', handleCopyPendingWhatsApp);

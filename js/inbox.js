@@ -35,6 +35,7 @@ import { openAdminModal, openTimetableModal } from './admin.js';
 import {
   getCachedPostsForSearch,
   renderInboxInstantsBar,
+  loadProfileHighlights,
   loadSavedPostsInto,
   loadSavedReelsInto
 } from './feed.js';
@@ -1380,11 +1381,10 @@ export async function loadProfileTab() {
   }
 
   updateProfileSubTabUI();
-  if (profileSubTab === 'saved') {
-    await loadSavedSection();
-  } else {
-    await loadTimetable();
-  }
+  await Promise.all([
+    loadProfileHighlights(),
+    profileSubTab === 'saved' ? loadSavedSection() : loadTimetable()
+  ]);
 }
 
 function updateProfileSubTabUI() {

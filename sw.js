@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakshagram-v29';
+const CACHE_NAME = 'kakshagram-v32';
 
 const SHARE_DB_NAME = 'kakshagram-share-db';
 const SHARE_STORE_NAME = 'pending_shares';

@@ -282,6 +282,8 @@
           <div class="panel-pad">
             <div id="profile-card" class="profile-card"></div>
 
+            <div id="profile-highlights-section" class="profile-highlights-section"></div>
+
             <div class="segmented-control" id="profile-sub-tabs">
               <button type="button" class="seg-btn active" data-profile-tab="timetable">Timetable</button>
               <button type="button" class="seg-btn" data-profile-tab="saved">Saved</button>
@@ -402,6 +404,11 @@
         <div class="form-group" id="create-body-group">
           <label for="create-body">Poster Instructions</label>
           <textarea id="create-body" rows="4" maxlength="2500" placeholder="Write pointers (- item or 1. item) or paragraph instructions shown inside the white poster..."></textarea>
+        </div>
+
+        <div id="create-carousel-slides-wrap" class="stack-form" style="gap: 8px;">
+          <div id="create-extra-slides-list" class="stack-form" style="gap: 8px;"></div>
+          <button type="button" id="btn-add-post-slide" class="btn btn-secondary btn-xs">+ Add Slide</button>
         </div>
 
         <div class="form-group" id="create-description-group">
@@ -526,6 +533,8 @@
           <div id="story-author-meta" class="story-author-meta"></div>
           <div class="story-viewer-controls">
             <span id="story-paused-pill" class="story-paused-pill hidden">Paused</span>
+            <button type="button" id="btn-highlight-add-card" class="btn-icon-text hidden" style="color: #ffb347;" title="Add Card">+ Card</button>
+            <button type="button" id="btn-highlight-delete" class="btn-icon-text hidden" title="Delete Highlight">Delete</button>
             <button type="button" id="btn-story-edit" class="btn-icon-text hidden" style="color: #93c5fd;" title="Edit Story">Edit</button>
             <button type="button" id="btn-story-delete" class="btn-icon-text hidden" title="Delete Story">Delete</button>
             <button type="button" id="btn-story-close" class="modal-close story-close-btn" data-close-modal="modal-story" aria-label="Close Story">&times;</button>
@@ -1399,6 +1408,77 @@
           <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-semester-delete">Cancel</button>
           <button type="submit" class="btn btn-danger btn-sm">Permanently Delete</button>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Profile Highlight Create Modal (Amātya / Mūla-Tantra) -->
+  <div id="modal-highlight-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="highlight-create-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="highlight-create-title">New Story Highlight</h3>
+          <p class="muted-text">Pinned quick-reference circle on Profile</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-highlight-create" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-highlight-create" class="stack-form">
+        <div class="form-row">
+          <div class="form-group">
+            <label for="hl-title-input">Highlight Title</label>
+            <input id="hl-title-input" type="text" required maxlength="40" placeholder="e.g. GCR Subject Codes" />
+          </div>
+          <div class="form-group" style="max-width: 110px;">
+            <label for="hl-badge-input">Icon / Badge</label>
+            <input id="hl-badge-input" type="text" required maxlength="5" placeholder="GCR / LAB" />
+          </div>
+        </div>
+        <button type="submit" class="btn btn-saffron btn-full">Create Highlight</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Highlight Card Add Modal (Amātya / Mūla-Tantra) -->
+  <div id="modal-highlight-card" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="highlight-card-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h3 id="highlight-card-title">Add Highlight Card</h3>
+          <p class="muted-text" id="hl-card-parent-label">Add GCR code or Lab Manual date</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-highlight-card" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-highlight-card" class="stack-form">
+        <input type="hidden" id="hl-card-highlight-id" value="" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="hl-card-subject">Subject Code</label>
+            <input id="hl-card-subject" type="text" required maxlength="24" placeholder="e.g. FDS" />
+          </div>
+          <div class="form-group">
+            <label for="hl-card-title-inp">Card Title</label>
+            <input id="hl-card-title-inp" type="text" required maxlength="80" placeholder="e.g. FDS Theory Classroom" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="hl-card-gcr">GCR Class Code (optional)</label>
+            <input id="hl-card-gcr" type="text" maxlength="30" placeholder="e.g. abc123x" />
+          </div>
+          <div class="form-group">
+            <label for="hl-card-subdate">Lab Submission Date (optional)</label>
+            <input id="hl-card-subdate" type="text" maxlength="50" placeholder="e.g. 22 Dec · Lab 4" />
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="hl-card-drive">Google Drive Link (optional)</label>
+          <input id="hl-card-drive" type="url" placeholder="https://drive.google.com/..." />
+        </div>
+        <div class="form-group">
+          <label for="hl-card-note">Note / Instructions (optional)</label>
+          <textarea id="hl-card-note" rows="2" maxlength="400" placeholder="Optional quick details..."></textarea>
+        </div>
+        <button type="submit" class="btn btn-saffron btn-full">Save Card</button>
       </form>
     </div>
   </div>
