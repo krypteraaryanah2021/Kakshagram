@@ -250,8 +250,12 @@ function buildSmartInstants() {
     }
   }
 
-  // 2. Smart Timetable Instant for logged-in student's batch (B1 / B2 / B3)
-  if (cachedBatchTimetable.length > 0) {
+  // 2. Smart Timetable Instant for logged-in student's batch (B1 / B2 / B3) scoped by selectedSemester
+  const targetSem = getViewingSemesterLabel();
+  const scopedTimetable = cachedBatchTimetable.filter(
+    (s) => (s.semester || 'SY-C Semester 3') === targetSem
+  );
+  if (scopedTimetable.length > 0) {
     const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
     const dayIndex = now.getDay(); // 0=Sun .. 6=Sat
 
@@ -272,7 +276,7 @@ function buildSmartInstants() {
       };
     } else if (dayIndex === 0) {
       // Sunday -> Show Monday's timetable for 24h
-      const mondayRows = cachedBatchTimetable.filter((r) => r.day_of_week === 'Monday');
+      const mondayRows = scopedTimetable.filter((r) => r.day_of_week === 'Monday');
       ttInstantKey = `tt:${batchCode}:${todayKey}:sun-monday`;
       ttSlide = {
         isInstant: true,
@@ -286,7 +290,7 @@ function buildSmartInstants() {
     } else {
       // Monday-Friday
       const todayName = DAY_NAMES[dayIndex];
-      const todayRows = cachedBatchTimetable.filter((r) => r.day_of_week === todayName);
+      const todayRows = scopedTimetable.filter((r) => r.day_of_week === todayName);
       const nowMinutes = now.getHours() * 60 + now.getMinutes();
 
       let maxEndMinutes = null;
@@ -301,7 +305,7 @@ function buildSmartInstants() {
 
       if (todayEnded) {
         const tomorrowName = DAY_NAMES[dayIndex + 1];
-        const tomorrowRows = cachedBatchTimetable.filter((r) => r.day_of_week === tomorrowName);
+        const tomorrowRows = scopedTimetable.filter((r) => r.day_of_week === tomorrowName);
         ttInstantKey = `tt:${batchCode}:${todayKey}:tomorrow-${tomorrowName}`;
 
         if (tomorrowName === 'Saturday' && tomorrowRows.length === 0) {
@@ -452,9 +456,12 @@ function getLiveLectureNotesHtml() {
       `);
     });
 
-  // 3. Current or Next Lecture from today's batch timetable
+  // 3. Current or Next Lecture from today's batch timetable (scoped by selectedSemester)
+  const targetSem = getViewingSemesterLabel();
   const todayName = DAY_NAMES[now.getDay()];
-  const todaySlots = cachedBatchTimetable.filter((s) => s.day_of_week === todayName);
+  const todaySlots = cachedBatchTimetable.filter(
+    (s) => s.day_of_week === todayName && (s.semester || 'SY-C Semester 3') === targetSem
+  );
   const nowMins = now.getHours() * 60 + now.getMinutes();
 
   let currentSlot = null;

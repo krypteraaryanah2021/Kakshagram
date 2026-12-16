@@ -26,9 +26,9 @@ export const DEFAULT_SEARCH_FILTER_LEVELS = [
 ];
 
 function createDefaultAppConfig() {
-  let localSem = 'SY-Sem4';
+  let localSem = 'SY-C Semester 3';
   try {
-    localSem = localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
+    localSem = localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-C Semester 3';
   } catch {
     // Ignore
   }
@@ -47,6 +47,7 @@ function createDefaultAppConfig() {
     attendance_locked_by_cr: false,
     faculty_directory: [],
     semester_plan_url: '',
+    semester_documents: {},
     format_links: [],
     test_result_links: [],
     search_filter_levels: DEFAULT_SEARCH_FILTER_LEVELS.map((l) => ({ ...l, options: [...l.options] })),
@@ -303,9 +304,9 @@ export function getActiveSemesterLabel() {
     return appState.appConfig.active_semester;
   }
   try {
-    return localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-Sem4';
+    return localStorage.getItem(ACTIVE_SEMESTER_STORAGE_KEY) || 'SY-C Semester 3';
   } catch {
-    return 'SY-Sem4';
+    return 'SY-C Semester 3';
   }
 }
 
@@ -596,6 +597,7 @@ export async function loadAppConfigCache(forceRefresh = false) {
         if (k === 'attendance_locked_by_cr') config.attendance_locked_by_cr = parseBoolConfigVal(v, false);
         if (k === 'faculty_directory') config.faculty_directory = parseJsonConfigVal(v, []);
         if (k === 'semester_plan_url') config.semester_plan_url = v || '';
+        if (k === 'semester_documents') config.semester_documents = parseJsonConfigVal(v, {});
         if (k === 'format_links') config.format_links = parseJsonConfigVal(v, []);
         if (k === 'test_result_links') config.test_result_links = parseJsonConfigVal(v, []);
         if (k === 'search_filter_levels') config.search_filter_levels = parseJsonConfigVal(v, config.search_filter_levels);
@@ -627,6 +629,7 @@ export async function loadAppConfigCache(forceRefresh = false) {
       }
       if (row.faculty_directory !== undefined) config.faculty_directory = parseJsonConfigVal(row.faculty_directory, []);
       if (row.semester_plan_url !== undefined) config.semester_plan_url = row.semester_plan_url || '';
+      if (row.semester_documents !== undefined) config.semester_documents = parseJsonConfigVal(row.semester_documents, {});
       if (row.format_links !== undefined) config.format_links = parseJsonConfigVal(row.format_links, []);
       if (row.test_result_links !== undefined) config.test_result_links = parseJsonConfigVal(row.test_result_links, []);
       if (row.search_filter_levels !== undefined) {

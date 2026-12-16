@@ -1328,6 +1328,7 @@ async function handleSemesterRenameSubmit(event) {
       loadReelsFeed(),
       loadInboxTab(),
       loadSearchCatalog(),
+      loadTimetable(),
       refreshAttendanceData()
     ]);
     showToast(`Renamed "${oldName}" to "${newName}".`, 'success');
@@ -1396,6 +1397,7 @@ async function handleSemesterDeleteSubmit(event) {
       loadReelsFeed(),
       loadInboxTab(),
       loadSearchCatalog(),
+      loadTimetable(),
       refreshAttendanceData()
     ]);
     showToast(`Semester "${semName}" permanently deleted.`, 'success');
@@ -1408,8 +1410,51 @@ async function handleSemesterDeleteSubmit(event) {
 
 function renderAdminResourcesPanel() {
   const cfg = appState.appConfig || {};
-  const semPlanEl = document.getElementById('admin-sem-plan-url');
-  if (semPlanEl) semPlanEl.value = cfg.semester_plan_url || '';
+  const activeSem = getActiveSemesterLabel();
+  const semDocsLabelEl = document.getElementById('admin-sem-docs-active-label');
+  if (semDocsLabelEl) semDocsLabelEl.textContent = activeSem;
+
+  const docsMap = cfg.semester_documents && typeof cfg.semester_documents === 'object' ? cfg.semester_documents : {};
+  const semDocs = Array.isArray(docsMap[activeSem]) ? docsMap[activeSem] : [];
+  const semDocsListEl = document.getElementById('admin-sem-docs-list');
+  if (semDocsListEl) {
+    semDocsListEl.innerHTML = semDocs.length
+      ? semDocs
+          .map((doc, idx) => {
+            const safeUrl = sanitizeExternalUrl(doc.url);
+            return `
+              <div class="result-link-card">
+                <div class="result-link-main">
+                  <div class="result-link-title">${escapeHtml(doc.title)}</div>
+                  <div class="post-subline">${escapeHtml(activeSem)} · Google Drive</div>
+                </div>
+                <div class="result-link-actions">
+                  ${safeUrl ? `<a class="btn btn-secondary btn-xs" href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>` : ''}
+                  <button type="button" class="btn btn-danger btn-xs" data-remove-sem-doc="${idx}">Delete</button>
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div class="muted-text" style="font-size:12px;">No Drive files added for ${escapeHtml(activeSem)} yet.</div>`;
+
+    semDocsListEl.querySelectorAll('[data-remove-sem-doc]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const nextDocs = semDocs.filter((_, i) => i !== Number(btn.dataset.removeSemDoc));
+        const nextMap = { ...docsMap, [activeSem]: nextDocs };
+        setLoading(true);
+        try {
+          await saveAppConfigFields({ semester_documents: nextMap });
+          renderAdminResourcesPanel();
+          showToast('Semester file removed.', 'info');
+        } catch (err) {
+          showToast(err.message || 'Could not remove semester file.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  }
 
   const facListEl = document.getElementById('admin-faculty-list');
   const faculty = Array.isArray(cfg.faculty_directory) ? cfg.faculty_directory : [];
@@ -2018,7 +2063,7 @@ async function switchGlobalActiveSemester(nextLabel) {
   setActiveSemesterLabel(clean);
   appState.viewingSemester = null;
   renderAdminSemesterPanel();
-  await Promise.all([loadHomeFeed(), loadReelsFeed(), loadInboxTab(), loadSearchCatalog(), refreshAttendanceData()]);
+  await Promise.all([loadHomeFeed(), loadReelsFeed(), loadInboxTab(), loadSearchCatalog(), loadTimetable(), refreshAttendanceData()]);
 }
 
 function suggestNextSemesterLabel(current) {
@@ -2126,24 +2171,28 @@ async function handleTimetableSubmit(event) {
 
   setLoading(true);
   try {
-    const payload = {
+    let payload = {
       batch_id: batchId,
       day_of_week: dayOfWeek,
       time_slot: timeSlot,
       subject,
-      room_no: roomNo
+      room_no: roomNo,
+      semester: getActiveSemesterLabel()
     };
 
-    if (editId) {
-      const { error } = await supabase.from('timetable').update(payload).eq('id', Number(editId));
-      if (error) throw error;
-      showToast('Timetable slot updated.', 'success');
-    } else {
-      const { error } = await supabase.from('timetable').insert(payload);
-      if (error) throw error;
-      showToast('Timetable slot added.', 'success');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = editId
+        ? await supabase.from('timetable').update(payload).eq('id', Number(editId))
+        : await supabase.from('timetable').insert(payload);
+      if (!res.error) break;
+      if (String(res.error.message || '').includes('semester') && Object.prototype.hasOwnProperty.call(payload, 'semester')) {
+        delete payload.semester;
+        continue;
+      }
+      throw res.error;
     }
 
+    showToast(editId ? 'Timetable slot updated.' : 'Timetable slot added.', 'success');
     closeModal('modal-timetable');
     await loadTimetable();
   } catch (err) {
@@ -2305,21 +2354,35 @@ export function initAdminModule() {
     }
   });
 
-  document.getElementById('form-sem-plan-url')?.addEventListener('submit', async (event) => {
+  document.getElementById('form-add-sem-doc')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!isLevel3Unlocked()) return;
-    const raw = document.getElementById('admin-sem-plan-url')?.value.trim() || '';
-    const safe = raw ? sanitizeExternalUrl(raw) : '';
-    if (raw && !safe) {
-      showToast('Semester Plan link must start with https:// or http://.', 'error');
+    const title = document.getElementById('sem-doc-title')?.value.trim() || '';
+    const url = sanitizeExternalUrl(document.getElementById('sem-doc-url')?.value.trim() || '');
+    if (!title || !url) {
+      showToast('Enter a valid file title and Google Drive URL.', 'error');
       return;
     }
+
+    const activeSem = getActiveSemesterLabel();
+    const docsMap =
+      appState.appConfig?.semester_documents && typeof appState.appConfig.semester_documents === 'object'
+        ? appState.appConfig.semester_documents
+        : {};
+    const currentList = Array.isArray(docsMap[activeSem]) ? docsMap[activeSem] : [];
+    const nextMap = {
+      ...docsMap,
+      [activeSem]: [...currentList, { id: String(Date.now()), title, url }]
+    };
+
     setLoading(true);
     try {
-      await saveAppConfigFields({ semester_plan_url: safe });
-      showToast('Semester Plan PDF link saved!', 'success');
+      await saveAppConfigFields({ semester_documents: nextMap });
+      document.getElementById('form-add-sem-doc')?.reset();
+      renderAdminResourcesPanel();
+      showToast(`Added Drive file to ${activeSem}!`, 'success');
     } catch (err) {
-      showToast(err.message || 'Could not save Semester Plan URL.', 'error');
+      showToast(err.message || 'Could not add semester file.', 'error');
     } finally {
       setLoading(false);
     }

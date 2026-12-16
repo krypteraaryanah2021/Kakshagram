@@ -400,9 +400,16 @@ function renderChatResourceResults() {
 
   const q = (searchInput?.value || '').trim().toLowerCase();
   const cfg = appState.appConfig || {};
+  const selectedSem = getViewingSemesterLabel();
   const faculty = Array.isArray(cfg.faculty_directory) ? cfg.faculty_directory : [];
   const formats = Array.isArray(cfg.format_links) ? cfg.format_links : [];
-  const semPlanUrl = sanitizeExternalUrl(cfg.semester_plan_url);
+
+  const docsMap = cfg.semester_documents && typeof cfg.semester_documents === 'object' ? cfg.semester_documents : {};
+  let semDocs = Array.isArray(docsMap[selectedSem]) ? docsMap[selectedSem] : [];
+  const legacyPlanUrl = sanitizeExternalUrl(cfg.semester_plan_url);
+  if (!semDocs.length && legacyPlanUrl) {
+    semDocs = [{ id: 'legacy', title: 'Semester Plan & Timetable PDF', url: legacyPlanUrl }];
+  }
 
   document.querySelectorAll('#chat-resource-chips [data-chat-res]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.chatRes === activeChatResourceTab);
@@ -417,20 +424,25 @@ function renderChatResourceResults() {
   const cards = [];
 
   if (!activeChatResourceTab || activeChatResourceTab === 'sem_plan') {
-    if (!q || 'semester plan timetable pdf schedule'.includes(q)) {
-      cards.push(
-        semPlanUrl
-          ? `<div class="result-link-card">
-              <div class="result-link-main">
-                <div class="result-link-title">Semester Plan &amp; Timetable PDF</div>
-                <div class="post-subline">Official Class Schedule</div>
-              </div>
-              <a class="btn btn-primary btn-xs" href="${escapeHtml(semPlanUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open PDF</a>
-            </div>`
-          : activeChatResourceTab === 'sem_plan'
-          ? `<div class="muted-text" style="font-size:12px;">Semester Plan PDF not uploaded by CR yet.</div>`
-          : ''
-      );
+    const matchedDocs = semDocs.filter((doc) => {
+      if (!q) return true;
+      return `${doc.title || ''} semester plan assessment exam timetable pdf ${selectedSem}`.toLowerCase().includes(q);
+    });
+    matchedDocs.forEach((doc) => {
+      const safe = sanitizeExternalUrl(doc.url);
+      if (!safe) return;
+      cards.push(`
+        <div class="result-link-card">
+          <div class="result-link-main">
+            <div class="result-link-title">${escapeHtml(doc.title)}</div>
+            <div class="post-subline">${escapeHtml(selectedSem)} · Drive Link</div>
+          </div>
+          <a class="btn btn-primary btn-xs" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Open</a>
+        </div>
+      `);
+    });
+    if (activeChatResourceTab === 'sem_plan' && matchedDocs.length === 0) {
+      cards.push(`<div class="muted-text" style="font-size:12px;">No Drive files uploaded for ${escapeHtml(selectedSem)} yet.</div>`);
     }
   }
 
@@ -775,8 +787,10 @@ export async function loadTimetable() {
     btn.classList.toggle('active', btn.dataset.day === selectedTtDay);
   });
 
+  const targetSem = getViewingSemesterLabel();
+
   if (subtitleEl) {
-    subtitleEl.textContent = `${selectedTtBatch} · ${selectedTtDay}`;
+    subtitleEl.textContent = `${selectedTtBatch} · ${selectedTtDay} · ${targetSem}`;
   }
 
   if (!listEl || !batchId) return;
@@ -790,7 +804,7 @@ export async function loadTimetable() {
       .order('time_slot', { ascending: true });
 
     if (error) throw error;
-    const rows = data || [];
+    const rows = (data || []).filter((slot) => (slot.semester || 'SY-C Semester 3') === targetSem);
     const canManageTt = isLevel2Unlocked() && appState.profile.role === 'CR';
 
     if (!rows.length) {

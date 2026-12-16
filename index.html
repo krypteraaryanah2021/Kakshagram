@@ -174,7 +174,7 @@
                   <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
                   <path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
                 </svg>
-                <input id="chat-resource-search" type="search" placeholder="Search faculty, Sem Plan PDF, formats, posts..." autocomplete="off" />
+                <input id="chat-resource-search" type="search" placeholder="Search faculty, semester files, formats, posts..." autocomplete="off" />
               </div>
               <div id="chat-resource-results" class="admin-list hidden" style="margin-bottom: 12px;"></div>
             </div>
@@ -188,7 +188,7 @@
             <div id="chat-resource-chips" class="chip-row" style="margin-bottom: 12px;">
               <button type="button" class="chip active" data-chat-res="">All</button>
               <button type="button" class="chip" data-chat-res="faculty">Faculty</button>
-              <button type="button" class="chip" data-chat-res="sem_plan">Sem Plan PDF</button>
+              <button type="button" class="chip" data-chat-res="sem_plan">Semester Files</button>
               <button type="button" class="chip" data-chat-res="formats">Formats</button>
             </div>
 
@@ -633,14 +633,19 @@
         </form>
       </div>
 
-      <!-- CR Directories, Sem Plan PDF, Formats, Result Links & Search Filters (shown in Directories tab) -->
+      <!-- Authority Level 3 Directories, Semester Files, Formats & Search Filters -->
       <div id="admin-resources-panel" class="hidden" style="display: flex; flex-direction: column; gap: 12px;">
-        <form id="form-sem-plan-url" class="card-box stack-form">
-          <span class="filter-label" style="margin-bottom: 0;">Semester Plan / Timetable PDF Link</span>
-          <div class="form-row">
-            <input id="admin-sem-plan-url" type="url" placeholder="https://drive.google.com/..." />
-            <button type="submit" class="btn btn-primary btn-xs">Save Link</button>
+        <form id="form-add-sem-doc" class="card-box stack-form">
+          <div class="semester-card-top">
+            <span class="filter-label" style="margin-bottom: 0;">Semester Files (Google Drive Links)</span>
+            <span id="admin-sem-docs-active-label" class="pill-badge pill-accent">SY-C Semester 3</span>
           </div>
+          <div class="form-row">
+            <input id="sem-doc-title" type="text" required maxlength="80" placeholder="Title (e.g. Semester Plan, Exam Schedule)" />
+            <input id="sem-doc-url" type="url" required placeholder="https://drive.google.com/..." />
+          </div>
+          <button type="submit" class="btn btn-primary btn-xs">+ Add Semester File</button>
+          <div id="admin-sem-docs-list" class="admin-list" style="margin-top: 6px;"></div>
         </form>
 
         <form id="form-add-faculty" class="card-box stack-form">
@@ -1253,7 +1258,7 @@
         <button type="button" class="modal-close" data-close-modal="modal-semester-delete" aria-label="Close">&times;</button>
       </div>
       <div class="alert-banner" role="alert" style="margin-bottom: 12px;">
-        <strong>Permanent Action:</strong> Deleting this semester will permanently erase all posts, archived materials, reels, and attendance logs in this semester.
+        <strong>Permanent Action:</strong> Deleting this semester will permanently erase all posts, reels, attendance sessions, timetable rows, and semester documents in this semester.
       </div>
       <div id="sem-delete-error" class="alert-banner hidden" role="alert"></div>
       <form id="form-semester-delete" class="stack-form">
