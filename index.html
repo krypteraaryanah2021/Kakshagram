@@ -158,7 +158,7 @@
               <div class="chat-semester-wrap">
                 <select id="chat-semester-select" class="chat-semester-select" aria-label="Select Semester"></select>
               </div>
-              <button id="btn-chat-level3-unlock" class="header-plain-btn" type="button" title="CR Superpowers (Level 3)" aria-label="CR Superpowers">
+              <button id="btn-chat-level3-unlock" class="header-plain-btn" type="button" title="Authority Level 3" aria-label="Authority Level 3">
                 <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               </button>
             </div>
@@ -258,12 +258,12 @@
         <!-- TAB 5: PROFILE & TIMETABLE -->
         <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
           <div class="profile-top-bar">
-            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Authority Mode (Level 2)" aria-label="Unlock Level 2 Authority Mode">
+            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Authority Level 2" aria-label="Unlock Authority Level 2">
               <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
             </button>
             <div class="profile-top-center">
               <span class="profile-top-title">Profile</span>
-              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Level 2 · Lock</button>
+              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Authority Level 2</button>
             </div>
             <div class="header-right">
               <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
@@ -527,7 +527,7 @@
         <button type="button" class="modal-close" data-close-modal="modal-admin" aria-label="Close">&times;</button>
       </div>
 
-      <!-- CR Superpowers Tab Bar (Level 3) -->
+      <!-- Authority Level 3 Tab Bar -->
       <div class="segmented-control" id="admin-view-tabs" style="overflow-x: auto;">
         <button type="button" class="seg-btn active" data-admin-tab="pending">Pending</button>
         <button type="button" class="seg-btn" data-admin-tab="directory">Reps &amp; Roles</button>
@@ -536,7 +536,7 @@
         <button type="button" class="seg-btn" data-admin-tab="resources">Directories</button>
       </div>
 
-      <!-- CR Master Control: Custom 4th Post Card (shown in Reps & Roles tab) -->
+      <!-- Authority Level 3: Custom 4th Post Card (shown in Reps & Roles tab) -->
       <div id="custom-role-card" class="semester-card hidden">
         <div class="semester-card-top">
           <div>
@@ -610,12 +610,25 @@
           </div>
         </div>
 
+        <div class="card-box stack-form">
+          <div class="semester-card-top">
+            <div>
+              <span class="filter-label" style="margin-bottom: 2px;">Attendance Access Control</span>
+              <div class="post-subline">Temporarily lock Authority Level 2 from creating or editing attendance.</div>
+            </div>
+            <label class="toggle-row" for="admin-attendance-lock-toggle" style="font-size: 12px;">
+              <input id="admin-attendance-lock-toggle" type="checkbox" />
+              <span>Block Level 2</span>
+            </label>
+          </div>
+        </div>
+
         <form id="form-update-tier-passwords" class="card-box stack-form">
-          <span class="filter-label" style="margin-bottom: 0;">Update Tier Access Passwords</span>
+          <span class="filter-label" style="margin-bottom: 0;">Update Authority Passwords</span>
           <div class="form-row">
             <select id="admin-pass-tier-select" class="role-select">
-              <option value="2">Level 2 (Authorities)</option>
-              <option value="3">Level 3 (CR Superpowers)</option>
+              <option value="2">Authority Level 2</option>
+              <option value="3">Authority Level 3</option>
             </select>
             <input id="admin-pass-new-input" type="password" required minlength="4" placeholder="New password..." />
           </div>
@@ -855,21 +868,21 @@
     </div>
   </div>
 
-  <!-- Tier 2 / Tier 3 Password Unlock Modal -->
+  <!-- Authority Level 2 / Level 3 Password Unlock Modal -->
   <div id="modal-tier-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tier-auth-title">
     <div class="modal-sheet">
       <div class="modal-header">
         <div>
-          <h3 id="tier-auth-title">Unlock Authority Mode</h3>
-          <p id="tier-auth-subtitle" class="muted-text">Enter access password to elevate session privileges.</p>
+          <h3 id="tier-auth-title">Authority Level 2</h3>
+          <p id="tier-auth-subtitle" class="muted-text">Enter authority password</p>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-tier-auth" aria-label="Close">&times;</button>
       </div>
       <form id="form-tier-auth" class="stack-form">
         <input type="hidden" id="tier-auth-target" value="2" />
         <div class="form-group">
-          <label for="tier-auth-password">Tier Password</label>
-          <input id="tier-auth-password" type="password" required autocomplete="current-password" placeholder="Enter password..." />
+          <label for="tier-auth-password">Authority Password</label>
+          <input id="tier-auth-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <button type="submit" class="btn btn-primary btn-full">Verify &amp; Unlock</button>
       </form>
@@ -1046,6 +1059,159 @@
       <form id="form-dm-chat" class="dm-chat-composer">
         <input id="dm-chat-input" type="text" required minlength="2" maxlength="1000" placeholder="Message..." autocomplete="off" />
         <button type="submit" id="btn-dm-send" class="btn btn-primary btn-sm">Send</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Attendance Portal Modal (Opened via Home Heart Icon) -->
+  <div id="modal-attendance" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="attendance-modal-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="attendance-modal-title">Attendance Portal</h3>
+          <p id="attendance-modal-subtitle" class="muted-text">Check-in, roll-call &amp; session logs</p>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-attendance" aria-label="Close">&times;</button>
+      </div>
+
+      <!-- Student Level 1 View -->
+      <div id="attendance-student-view" class="stack-form">
+        <div id="attendance-active-checkin"></div>
+        <div class="panel-title-row" style="margin: 8px 0 4px;">
+          <span class="filter-label" style="margin-bottom: 0;">Recorded Sessions</span>
+          <span id="attendance-personal-summary" class="pill-badge pill-accent">Present: 0 / 0 Recorded Sessions</span>
+        </div>
+        <div id="attendance-student-log" class="admin-list"></div>
+      </div>
+
+      <!-- Authority Level 2 / Level 3 View -->
+      <div id="attendance-authority-view" class="hidden stack-form">
+        <div id="attendance-locked-banner" class="alert-banner hidden" role="alert">
+          Attendance is currently locked by Authority Level 3.
+        </div>
+
+        <div id="attendance-auth-controls" class="stack-form">
+          <div class="panel-title-row" style="margin-bottom: 4px;">
+            <span class="filter-label" style="margin-bottom: 0;">Attendance Sessions</span>
+            <button type="button" id="btn-toggle-create-att" class="btn btn-primary btn-xs">+ New Session</button>
+          </div>
+
+          <form id="form-create-attendance" class="card-box stack-form hidden">
+            <div class="form-row">
+              <div class="form-group">
+                <label for="att-subject-name">Subject Name</label>
+                <input id="att-subject-name" type="text" required maxlength="80" placeholder="e.g. Data Structures" />
+              </div>
+              <div class="form-group">
+                <label for="att-subject-code">Subject Code</label>
+                <input id="att-subject-code" type="text" required maxlength="24" placeholder="e.g. CS204" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="att-lecture-time">Lecture Time</label>
+                <input id="att-lecture-time" type="text" required maxlength="40" placeholder="e.g. 1:00 PM - 2:00 PM" />
+              </div>
+              <div class="form-group">
+                <label for="att-location">Location</label>
+                <input id="att-location" type="text" required maxlength="40" placeholder="e.g. B304" />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="att-session-type">Type</label>
+                <select id="att-session-type" required>
+                  <option value="Theory">Theory (All Batches)</option>
+                  <option value="Lab">Lab (Batch Specific)</option>
+                </select>
+              </div>
+              <div class="form-group hidden" id="att-batch-group">
+                <label for="att-batch">Batch</label>
+                <select id="att-batch">
+                  <option value="B1">B1</option>
+                  <option value="B2">B2</option>
+                  <option value="B3">B3</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label for="att-closes-in">Self Check-In Window</label>
+                <select id="att-closes-in">
+                  <option value="">Manual Roll-Call Only (Blank)</option>
+                  <option value="5">5 minutes</option>
+                  <option value="10">10 minutes</option>
+                  <option value="15">15 minutes</option>
+                  <option value="30">30 minutes</option>
+                  <option value="60">60 minutes</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label for="att-passcode">Optional 4-Digit Code</label>
+                <input id="att-passcode" type="text" maxlength="4" pattern="[A-Za-z0-9]{0,4}" placeholder="Leave blank for 1-tap" />
+              </div>
+            </div>
+            <div class="form-row">
+              <button type="button" id="btn-cancel-create-att" class="btn btn-secondary btn-xs">Cancel</button>
+              <button type="submit" class="btn btn-primary btn-xs">Create Session</button>
+            </div>
+          </form>
+        </div>
+
+        <div id="attendance-sessions-list" class="admin-list"></div>
+
+        <div id="attendance-rollcall-panel" class="hidden stack-form">
+          <div class="panel-title-row" style="margin-bottom: 4px;">
+            <button type="button" id="btn-att-back-sessions" class="btn btn-secondary btn-xs">&lsaquo; Sessions</button>
+            <span id="att-headcount-badge" class="pill-badge pill-accent">0 / 0 Present</span>
+          </div>
+          <div id="att-sheet-meta" class="post-subline"></div>
+          <div class="tracker-dash-actions">
+            <button type="button" id="btn-att-finalize" class="btn btn-danger btn-xs">Finalize Sheet</button>
+            <button type="button" id="btn-att-export-csv" class="btn btn-primary btn-xs">Export CSV</button>
+          </div>
+          <div id="att-filter-tabs" class="segmented-control" style="margin-bottom: 6px;">
+            <button type="button" class="seg-btn active" data-att-filter="all">All</button>
+            <button type="button" class="seg-btn" data-att-filter="present">Present</button>
+            <button type="button" class="seg-btn" data-att-filter="absent">Absent</button>
+          </div>
+          <div id="att-rollcall-list" class="admin-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- First-Time Login Student Details Modal -->
+  <div id="modal-onboarding-extra" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="onboarding-extra-title">
+    <div class="modal-sheet modal-sheet-tall">
+      <div class="modal-header">
+        <div>
+          <h3 id="onboarding-extra-title">Complete Student Details</h3>
+          <p class="muted-text">One-time verification details stored privately for class records &amp; directory CSV.</p>
+        </div>
+      </div>
+      <form id="form-onboarding-extra" class="stack-form">
+        <div class="form-group">
+          <label for="ob-extra-mobile">Mobile Number</label>
+          <input id="ob-extra-mobile" type="tel" required minlength="10" maxlength="20" placeholder="10-digit mobile number" />
+        </div>
+        <div class="form-group">
+          <label for="ob-extra-personal-email">Personal Email</label>
+          <input id="ob-extra-personal-email" type="email" required maxlength="120" placeholder="e.g. name@gmail.com" />
+        </div>
+        <div class="form-group">
+          <label for="ob-extra-temp-addr">Temporary Address</label>
+          <textarea id="ob-extra-temp-addr" rows="2" required minlength="5" maxlength="300" placeholder="Current hostel / PG / Pune address"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="ob-extra-perm-addr">Permanent Address</label>
+          <textarea id="ob-extra-perm-addr" rows="2" required minlength="5" maxlength="300" placeholder="Home city / permanent address"></textarea>
+        </div>
+        <div class="form-group">
+          <label for="ob-extra-emergency">Emergency Contact Number</label>
+          <input id="ob-extra-emergency" type="tel" required minlength="10" maxlength="20" placeholder="Parent / Guardian phone number" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Save &amp; Continue</button>
       </form>
     </div>
   </div>

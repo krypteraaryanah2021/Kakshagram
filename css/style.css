@@ -3176,3 +3176,86 @@ code {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ==================== ATTENDANCE PORTAL ==================== */
+
+.att-checkin-card {
+  background: linear-gradient(145deg, rgba(0, 149, 246, 0.14), rgba(20, 20, 28, 0.96));
+  border: 1px solid rgba(0, 149, 246, 0.42);
+  border-radius: var(--radius-md);
+  padding: 13px;
+}
+
+.att-code-input {
+  width: 115px !important;
+  flex: none !important;
+  text-align: center;
+  letter-spacing: 2px;
+  font-weight: 700;
+}
+
+.att-roll-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.att-roll-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.att-short-roll {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.att-student-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.att-toggle-btn {
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.att-toggle-btn.is-present {
+  border-color: rgba(34, 197, 94, 0.5);
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+
+.att-toggle-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

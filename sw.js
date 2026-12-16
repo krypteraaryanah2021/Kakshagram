@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakshagram-v22';
+const CACHE_NAME = 'kakshagram-v23';
 
 const APP_SHELL_ASSETS = [
   './',
@@ -10,6 +10,7 @@ const APP_SHELL_ASSETS = [
   './js/feed.js',
   './js/inbox.js',
   './js/admin.js',
+  './js/attendance.js',
   './assets/icon-512.png'
 ];
 

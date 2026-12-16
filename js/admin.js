@@ -904,7 +904,7 @@ function renderAdminList() {
       subtitleEl.textContent = 'Manage Faculty Directory, Sem Plan PDF, Formats & Search Filters';
     } else {
       subtitleEl.textContent = isCR
-        ? 'CR Super Admin: Approve students, assign roles, flags & custom rep'
+        ? 'Authority Level 3: Approve students, assign roles, flags & custom post'
         : 'View-only Directory';
     }
   }
@@ -1009,12 +1009,13 @@ function renderAdminList() {
           ${
             showAuthControls
               ? `<div class="card-box" style="margin-top: 8px; padding: 10px;" data-perms-box="${escapeHtml(member.id)}">
-                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Level 2 Flags &amp; Allowed Batches</div>
+                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Authority Level 2 Flags &amp; Allowed Batches</div>
                   <div class="flag-grid">
                     <label class="flag-chip"><input type="checkbox" data-flag="can_post" ${member.can_post !== false ? 'checked' : ''}/> Post</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_story" ${member.can_story !== false ? 'checked' : ''}/> Story</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_reel" ${member.can_reel !== false ? 'checked' : ''}/> Reel</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_moderate" ${member.can_moderate !== false ? 'checked' : ''}/> Mod</label>
+                    <label class="flag-chip"><input type="checkbox" data-flag="can_attendance" ${member.can_attendance ? 'checked' : ''}/> Attend</label>
                   </div>
                   <div class="flag-grid" style="margin-top: 6px;">
                     ${['ALL', 'B1', 'B2', 'B3']
@@ -1069,23 +1070,34 @@ async function saveMemberPermissions(userId) {
   const can_story = Boolean(box.querySelector('[data-flag="can_story"]')?.checked);
   const can_reel = Boolean(box.querySelector('[data-flag="can_reel"]')?.checked);
   const can_moderate = Boolean(box.querySelector('[data-flag="can_moderate"]')?.checked);
+  const can_attendance = Boolean(box.querySelector('[data-flag="can_attendance"]')?.checked);
   const allowed_batches = Array.from(box.querySelectorAll('[data-batch-perm]:checked')).map(
     (el) => el.dataset.batchPerm
   );
 
   setLoading(true);
   try {
-    const { error } = await supabase
-      .from('profiles')
-      .update({
-        can_post,
-        can_story,
-        can_reel,
-        can_moderate,
-        allowed_batches
-      })
-      .eq('id', userId);
-    if (error) throw error;
+    let permPayload = {
+      can_post,
+      can_story,
+      can_reel,
+      can_moderate,
+      can_attendance,
+      allowed_batches
+    };
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const res = await supabase
+        .from('profiles')
+        .update(permPayload)
+        .eq('id', userId);
+      if (!res.error) break;
+      const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+      if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(permPayload, missingCol[1])) {
+        delete permPayload[missingCol[1]];
+        continue;
+      }
+      throw res.error;
+    }
     await loadProfilesCache(true);
     showToast('Authority permissions saved!', 'success');
     await fetchAdminProfiles();
@@ -1161,6 +1173,10 @@ function renderAdminSemesterPanel() {
   }
   if (pollVisEl) {
     pollVisEl.value = appState.appConfig?.poll_visibility_mode || 'authorities';
+  }
+  const attLockToggle = document.getElementById('admin-attendance-lock-toggle');
+  if (attLockToggle) {
+    attLockToggle.checked = Boolean(appState.appConfig?.attendance_locked_by_cr);
   }
 }
 
@@ -1822,7 +1838,7 @@ async function handleArchiveCurrentSemester() {
 
 export async function openAdminModal(initialTab = 'pending') {
   if (!isLevel3Unlocked()) {
-    showToast('Unlock Level 3 (CR Superpowers) to open CR Master Control.', 'error');
+    showToast('Unlock Authority Level 3 first.', 'error');
     return;
   }
 
@@ -2193,6 +2209,23 @@ export function initAdminModule() {
   document.getElementById('btn-copy-pending-wa')?.addEventListener('click', handleCopyPendingWhatsApp);
   document.getElementById('btn-export-tracker-csv')?.addEventListener('click', handleExportTrackerCsv);
   document.getElementById('btn-archive-semester')?.addEventListener('click', handleArchiveCurrentSemester);
+
+  document.getElementById('admin-attendance-lock-toggle')?.addEventListener('change', async (event) => {
+    if (!isLevel3Unlocked()) return;
+    const locked = Boolean(event.target.checked);
+    setLoading(true);
+    try {
+      await saveAppConfigFields({ attendance_locked_by_cr: locked });
+      showToast(
+        locked ? 'Authority Level 2 attendance access blocked.' : 'Authority Level 2 attendance access enabled.',
+        locked ? 'info' : 'success'
+      );
+    } catch (err) {
+      showToast(err.message || 'Could not update attendance lock.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
 
   document.querySelectorAll('#tracker-dash-tabs [data-dash-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {

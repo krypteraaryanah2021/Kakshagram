@@ -738,8 +738,8 @@ function renderProfileCard() {
             <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
           </div>
           <div class="profile-stat-mini">
-            <span class="profile-stat-label">Mobile / Batch</span>
-            <span class="profile-stat-val">${escapeHtml(profile.mobile)} · ${escapeHtml(batchCode)}</span>
+            <span class="profile-stat-label">Batch</span>
+            <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
           </div>
         </div>
       </div>
@@ -900,10 +900,18 @@ async function handleExportDirectoryCsv() {
       p.email || '',
       p.roll_no || '',
       p.prn || '',
-      p.mobile || '',
-      appState.batchesById[p.batch_id] || p.batch || ''
+      appState.batchesById[p.batch_id] || p.batch || '',
+      p.mobile_no || p.mobile || '',
+      p.personal_email || '',
+      p.temp_address || '',
+      p.perm_address || '',
+      p.emergency_contact || ''
     ]);
-    downloadCsvFile('kakshagram-student-directory.csv', ['Name', 'Email', 'Roll No', 'PRN', 'Mobile', 'Batch'], rows);
+    downloadCsvFile(
+      'kakshagram-student-directory.csv',
+      ['Name', 'College Email', 'Roll No', 'PRN', 'Batch', 'Mobile Number', 'Personal Email', 'Temporary Address', 'Permanent Address', 'Emergency Contact'],
+      rows
+    );
     showToast(`Exported ${rows.length} student records.`, 'success');
   } catch (err) {
     showToast(err.message || 'Could not export directory CSV.', 'error');
@@ -1103,7 +1111,8 @@ export async function loadProfileTab() {
   if (tier2Btn) tier2Btn.classList.toggle('hidden', !eligible2 || unlocked2);
   if (tierPill) {
     if (unlocked2) {
-      tierPill.textContent = unlocked3 ? 'Level 3 · Lock to Level 1' : 'Level 2 · Lock to Level 1';
+      tierPill.textContent = unlocked3 ? 'Authority Level 3' : 'Authority Level 2';
+      tierPill.title = 'Tap to return to Student View';
       tierPill.classList.toggle('tier-3', unlocked3);
       tierPill.classList.remove('hidden');
     } else {

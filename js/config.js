@@ -43,6 +43,7 @@ function createDefaultAppConfig() {
     custom_role_label: 'Custom Rep',
     custom_role_public_identity: true,
     poll_visibility_mode: 'authorities',
+    attendance_locked_by_cr: false,
     faculty_directory: [],
     semester_plan_url: '',
     format_links: [],
@@ -279,6 +280,17 @@ export function extractYouTubeId(input) {
     return '';
   }
   return '';
+}
+
+export function getShortRollNo(rollNo) {
+  const digits = String(rollNo || '').replace(/\D/g, '');
+  if (!digits) return String(rollNo || '—');
+  const tail = digits.length >= 2 ? digits.slice(-2) : digits;
+  const num = Number(tail);
+  if (num === 0 && digits.length >= 3) {
+    return String(Number(digits.slice(-3)));
+  }
+  return String(num);
 }
 
 export function isAuthorityRole(role) {
@@ -551,6 +563,7 @@ export async function loadAppConfigCache(forceRefresh = false) {
         if (k === 'custom_role_label') config.custom_role_label = v || config.custom_role_short_code || 'Custom Rep';
         if (k === 'custom_role_public_identity') config.custom_role_public_identity = parseBoolConfigVal(v, true);
         if (k === 'poll_visibility_mode' && v) config.poll_visibility_mode = String(v);
+        if (k === 'attendance_locked_by_cr') config.attendance_locked_by_cr = parseBoolConfigVal(v, false);
         if (k === 'faculty_directory') config.faculty_directory = parseJsonConfigVal(v, []);
         if (k === 'semester_plan_url') config.semester_plan_url = v || '';
         if (k === 'format_links') config.format_links = parseJsonConfigVal(v, []);
@@ -572,6 +585,9 @@ export async function loadAppConfigCache(forceRefresh = false) {
         config.custom_role_public_identity = parseBoolConfigVal(row.custom_role_public_identity, true);
       }
       if (row.poll_visibility_mode) config.poll_visibility_mode = row.poll_visibility_mode;
+      if (row.attendance_locked_by_cr !== undefined) {
+        config.attendance_locked_by_cr = parseBoolConfigVal(row.attendance_locked_by_cr, false);
+      }
       if (row.faculty_directory !== undefined) config.faculty_directory = parseJsonConfigVal(row.faculty_directory, []);
       if (row.semester_plan_url !== undefined) config.semester_plan_url = row.semester_plan_url || '';
       if (row.format_links !== undefined) config.format_links = parseJsonConfigVal(row.format_links, []);

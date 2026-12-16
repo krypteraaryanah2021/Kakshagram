@@ -22,8 +22,9 @@ import {
   supabase
 } from './config.js';
 import { initFeedModule, loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
-import { initInboxAndProfileModule, loadInboxTab, loadProfileTab, openProfileSavedTab } from './inbox.js';
+import { initInboxAndProfileModule, loadInboxTab, loadProfileTab } from './inbox.js';
 import { initAdminModule, openAdminModal, openCreateModal, refreshPendingApprovalBadge } from './admin.js';
+import { initAttendanceModule, openAttendancePortal } from './attendance.js';
 
 const VIEWS = ['view-login', 'view-onboarding', 'view-pending', 'view-app'];
 
@@ -292,7 +293,7 @@ function syncTierControlsVisibility() {
 
   if (tierPill) {
     if (unlocked2) {
-      tierPill.textContent = unlocked3 ? 'Level 3 · Lock to Level 1' : 'Level 2 · Lock to Level 1';
+      tierPill.textContent = unlocked3 ? 'Authority Level 3' : 'Authority Level 2';
       tierPill.classList.toggle('tier-3', unlocked3);
       tierPill.classList.remove('hidden');
     } else {
@@ -302,7 +303,7 @@ function syncTierControlsVisibility() {
 
   if (chatTier3Btn) {
     chatTier3Btn.classList.toggle('hidden', appState.profile?.role !== 'CR');
-    chatTier3Btn.title = unlocked3 ? 'Open CR Master Control (Level 3)' : 'Unlock Level 3 (CR Superpowers)';
+    chatTier3Btn.title = unlocked3 ? 'Open Authority Level 3' : 'Unlock Authority Level 3';
   }
 
   const reelsCreateBtn = document.getElementById('btn-reels-create');
@@ -326,12 +327,12 @@ export function openTierUnlockModal(targetTier = 2) {
   if (!appState.profile) return;
 
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Level 2 is restricted to active CR, ACR, BR, or designated custom authorities.', 'error');
+    showToast('Authority Level 2 is restricted to active CR, ACR, BR, or designated custom authorities.', 'error');
     return;
   }
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Level 3 Master Control is restricted to CR.', 'error');
+    showToast('Authority Level 3 is restricted to CR.', 'error');
     return;
   }
 
@@ -342,13 +343,10 @@ export function openTierUnlockModal(targetTier = 2) {
 
   if (targetInput) targetInput.value = String(targetTier);
   if (titleEl) {
-    titleEl.textContent = targetTier === 3 ? 'Unlock Level 3 (CR Superpowers)' : 'Unlock Level 2 (Authority Mode)';
+    titleEl.textContent = targetTier === 3 ? 'Authority Level 3' : 'Authority Level 2';
   }
   if (subEl) {
-    subEl.textContent =
-      targetTier === 3
-        ? 'Enter Level 3 CR master password to access all controls.'
-        : 'Enter Level 2 authority password to unlock posting & batch tools.';
+    subEl.textContent = 'Enter authority password';
   }
   if (passInput) passInput.value = '';
 
@@ -364,11 +362,11 @@ async function handleTierAuthSubmit(event) {
   const password = document.getElementById('tier-auth-password')?.value || '';
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Level 3 is restricted to CR.', 'error');
+    showToast('Authority Level 3 is restricted to CR.', 'error');
     return;
   }
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Your account is not eligible for Level 2.', 'error');
+    showToast('Your account is not eligible for Authority Level 2.', 'error');
     return;
   }
 
@@ -381,14 +379,14 @@ async function handleTierAuthSubmit(event) {
     if (error) throw error;
 
     if (!data) {
-      showToast('Incorrect tier password.', 'error');
+      showToast('Incorrect authority password.', 'error');
       return;
     }
 
     setStoredAccessTier(targetTier);
     closeModal('modal-tier-auth');
     await refreshAccessLevelUI();
-    showToast(`Level ${targetTier} unlocked for this session.`, 'success');
+    showToast(`Authority Level ${targetTier} unlocked for this session.`, 'success');
 
     if (targetTier === 3) {
       await openAdminModal();
@@ -420,7 +418,7 @@ function renderHeaderActions() {
   `;
 
   rightContainer.innerHTML = `
-    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Activity &amp; Approvals" aria-label="Activity and Approvals">
+    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Attendance Portal" aria-label="Attendance Portal">
       <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
       <span id="admin-pending-dot" class="badge-dot hidden"></span>
     </button>
@@ -441,13 +439,7 @@ function renderHeaderActions() {
   });
 
   document.getElementById('btn-header-admin')?.addEventListener('click', () => {
-    if (isLevel3Unlocked()) {
-      openAdminModal();
-    } else if (appState.profile?.role === 'CR') {
-      openTierUnlockModal(3);
-    } else {
-      openProfileSavedTab();
-    }
+    openAttendancePortal();
   });
 }
 
@@ -495,6 +487,89 @@ export async function switchTab(tabName) {
   }
 }
 
+function needsExtraOnboarding(profile) {
+  if (!profile) return false;
+  if (!profile.onboarding_completed) return true;
+  if (!String(profile.mobile_no || '').trim()) return true;
+  if (!String(profile.personal_email || '').trim()) return true;
+  return false;
+}
+
+function checkAndPromptExtraOnboarding(profile) {
+  if (!needsExtraOnboarding(profile)) return;
+  const mobileInput = document.getElementById('ob-extra-mobile');
+  const emailInput = document.getElementById('ob-extra-personal-email');
+  const tempInput = document.getElementById('ob-extra-temp-addr');
+  const permInput = document.getElementById('ob-extra-perm-addr');
+  const emergInput = document.getElementById('ob-extra-emergency');
+
+  if (mobileInput) mobileInput.value = profile.mobile_no || profile.mobile || '';
+  if (emailInput) emailInput.value = profile.personal_email || '';
+  if (tempInput) tempInput.value = profile.temp_address || '';
+  if (permInput) permInput.value = profile.perm_address || '';
+  if (emergInput) emergInput.value = profile.emergency_contact || '';
+
+  openModal('modal-onboarding-extra');
+}
+
+async function handleExtraOnboardingSubmit(event) {
+  event.preventDefault();
+  if (!supabase || !appState.profile) return;
+
+  const mobile_no = document.getElementById('ob-extra-mobile').value.trim();
+  const personal_email = document.getElementById('ob-extra-personal-email').value.trim();
+  const temp_address = document.getElementById('ob-extra-temp-addr').value.trim();
+  const perm_address = document.getElementById('ob-extra-perm-addr').value.trim();
+  const emergency_contact = document.getElementById('ob-extra-emergency').value.trim();
+
+  setLoading(true);
+  try {
+    let payload = {
+      mobile_no,
+      mobile: mobile_no,
+      personal_email,
+      temp_address,
+      perm_address,
+      emergency_contact,
+      onboarding_completed: true
+    };
+
+    for (let attempt = 0; attempt < 5 && Object.keys(payload).length > 0; attempt += 1) {
+      const res = await supabase
+        .from('profiles')
+        .update(payload)
+        .eq('id', appState.profile.id);
+      if (!res.error) break;
+      const missingCol = String(res.error.message || '').match(/Could not find the '([^']+)' column/i);
+      if (missingCol && missingCol[1] && Object.prototype.hasOwnProperty.call(payload, missingCol[1])) {
+        delete payload[missingCol[1]];
+        continue;
+      }
+      throw res.error;
+    }
+
+    Object.assign(appState.profile, {
+      mobile_no,
+      mobile: mobile_no,
+      personal_email,
+      temp_address,
+      perm_address,
+      emergency_contact,
+      onboarding_completed: true
+    });
+    if (appState.profilesById[appState.profile.id]) {
+      Object.assign(appState.profilesById[appState.profile.id], appState.profile);
+    }
+
+    closeModal('modal-onboarding-extra');
+    showToast('Student details saved!', 'success');
+  } catch (err) {
+    showToast(err.message || 'Could not save details.', 'error');
+  } finally {
+    setLoading(false);
+  }
+}
+
 async function enterApprovedApp() {
   showView('view-app');
   renderHeaderActions();
@@ -502,6 +577,7 @@ async function enterApprovedApp() {
   renderBottomNavAvatar();
   await switchTab('home');
   await refreshPendingApprovalBadge();
+  checkAndPromptExtraOnboarding(appState.profile);
 }
 
 /* ==================== BOOTSTRAP ==================== */
@@ -512,6 +588,7 @@ function bindGlobalListeners() {
   document.getElementById('btn-onboard-logout')?.addEventListener('click', handleLogout);
   document.getElementById('btn-pending-logout')?.addEventListener('click', handleLogout);
   document.getElementById('form-tier-auth')?.addEventListener('submit', handleTierAuthSubmit);
+  document.getElementById('form-onboarding-extra')?.addEventListener('submit', handleExtraOnboardingSubmit);
 
   document.getElementById('btn-refresh-approval')?.addEventListener('click', async () => {
     if (!appState.user) return;
@@ -552,7 +629,7 @@ function bindGlobalListeners() {
 
   document.querySelectorAll('.modal-backdrop').forEach((backdrop) => {
     backdrop.addEventListener('click', (event) => {
-      if (event.target === backdrop) {
+      if (event.target === backdrop && backdrop.id !== 'modal-onboarding-extra') {
         closeModal(backdrop.id);
       }
     });
@@ -565,6 +642,7 @@ async function bootstrap() {
   initFeedModule();
   initInboxAndProfileModule();
   initAdminModule();
+  initAttendanceModule();
 
   if (!isSupabaseConfigured() || !supabase) {
     document.getElementById('config-warning')?.classList.remove('hidden');
