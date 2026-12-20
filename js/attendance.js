@@ -464,44 +464,6 @@ function renderRollCallSheet(sessionId, readOnlyLocked) {
   }
 }
 
-function handleExportAttendanceCsv() {
-  const session = cachedAttSessions.find((s) => String(s.id) === String(activeRollCallSessionId));
-  if (!session) return;
-
-  const targetStudents = getTargetStudentsForSession(session);
-  const recMap = getRecordsMapForSession(session.id);
-
-  const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const headers = ['Official Roll No', 'Short Roll No', 'Name', 'PRN', 'Batch', 'Status'];
-  const rows = targetStudents.map((stu) => {
-    const isPresent = recMap.get(stu.id)?.status === 'present';
-    const batchCode = appState.batchesById[stu.batch_id] || '';
-    return [
-      stu.roll_no || '',
-      getShortRollNo(stu.roll_no),
-      stu.full_name || '',
-      stu.prn || '',
-      batchCode,
-      isPresent ? 'Upasthita' : 'Anupasthita'
-    ];
-  });
-
-  const csvContent = '\uFEFF' + [headers.map(csvEscape).join(','), ...rows.map((r) => r.map(csvEscape).join(','))].join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const slug = String(session.subject_code || session.subject_name || 'attendance')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-');
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}-attendance.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  showToast('Attendance CSV exported!', 'success');
-}
-
 function renderAttendanceModalBody() {
   const stuView = document.getElementById('attendance-student-view');
   const authView = document.getElementById('attendance-authority-view');
@@ -514,7 +476,7 @@ function renderAttendanceModalBody() {
   if (isAuthView) {
     if (subtitleEl) {
       subtitleEl.textContent = isLevel3Unlocked()
-        ? 'Mūla-Tantra · Manage, verify & export Upasthiti'
+        ? 'Mūla-Tantra · Manage & verify Upasthiti'
         : 'Amātya · Create & verify batch roll-call';
     }
     renderAuthoritySessionsList();
@@ -681,6 +643,4 @@ export function initAttendanceModule() {
       setLoading(false);
     }
   });
-
-  document.getElementById('btn-att-export-csv')?.addEventListener('click', handleExportAttendanceCsv);
 }

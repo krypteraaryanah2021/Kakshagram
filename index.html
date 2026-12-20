@@ -18,30 +18,46 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Grand+Hotel&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
+  <link rel="stylesheet" href="./css/sanskrit_gates.css" />
+  <link rel="stylesheet" href="./css/desktop_web.css" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
 
     <!-- ==================== 1. LOGIN VIEW ==================== -->
     <section id="view-login" class="auth-view hidden" aria-label="Sign In">
-      <div class="auth-card">
-        <div class="brand-emblem">
-          <img src="./assets/icon-512.png" alt="Kakshagram" class="brand-icon" />
+      <div class="kg-login-wrapper">
+        <div class="kg-login-brand kg-desktop-only">
+          <span class="kg-login-brand-badge">VIT Class Network · Batches B1, B2 &amp; B3</span>
+          <h2>Class notices, Drive notes, Reels &amp; Upasthiti in one place.</h2>
+          <p>Sign in with your verified <code>@vit.edu</code> workspace account for instant notices, multi-slide deadlines, GCR Story Highlights, and batch timetable rollovers.</p>
+          <div class="kg-login-features">
+            <div class="kg-login-feature-pill">Multi-Slide Carousel Notices</div>
+            <div class="kg-login-feature-pill">Upasthiti Live Attendance</div>
+            <div class="kg-login-feature-pill">GCR &amp; Lab Story Highlights</div>
+            <div class="kg-login-feature-pill">6:00 PM IST Timetable Rollover</div>
+          </div>
         </div>
-        <h1 class="brand-wordmark brand-wordmark-lg">Kakshagram</h1>
 
-        <div id="config-warning" class="alert-banner hidden" role="alert">
-          <strong>Setup Required:</strong> Update <code>js/config.js</code> with your Supabase Project URL and Anon Key.
+        <div class="auth-card">
+          <div class="brand-emblem">
+            <img src="./assets/icon-512.png" alt="Kakshagram" class="brand-icon" />
+          </div>
+          <h1 class="brand-wordmark brand-wordmark-lg">Kakshagram</h1>
+
+          <div id="config-warning" class="alert-banner hidden" role="alert">
+            <strong>Setup Required:</strong> Update <code>js/config.js</code> with your Supabase Project URL and Anon Key.
+          </div>
+
+          <button id="btn-google-login" class="btn btn-primary btn-full btn-google" type="button">
+            <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="currentColor" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
+            </svg>
+            <span>Sign in with Google (@vit.edu only)</span>
+          </button>
+
+          <p class="auth-footnote">Only verified <code>@vit.edu</code> student accounts are permitted.</p>
         </div>
-
-        <button id="btn-google-login" class="btn btn-primary btn-full btn-google" type="button">
-          <svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true">
-            <path fill="currentColor" d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81z"/>
-          </svg>
-          <span>Sign in with Google (@vit.edu only)</span>
-        </button>
-
-        <p class="auth-footnote">Only verified <code>@vit.edu</code> student accounts are permitted.</p>
       </div>
     </section>
 
@@ -114,10 +130,82 @@
     </section>
 
     <!-- ==================== 4. MAIN 5-TAB APP VIEW ==================== -->
-    <div id="view-app" class="main-app hidden">
+    <div id="view-app" class="main-app kg-main-shell hidden">
 
-      <!-- Top Header (3-Column Balanced Layout) -->
-      <header class="top-header">
+      <!-- Desktop Fixed Left Sidebar (>= 1024px) -->
+      <aside id="kg-sidebar" class="kg-sidebar kg-desktop-only" aria-label="Desktop Navigation">
+        <div>
+          <div id="kg-sidebar-logo" class="kg-sidebar-logo" role="button" tabindex="0" aria-label="Kakshagram Home">
+            <img src="./assets/icon-512.png" alt="K" class="kg-sidebar-logo-icon" />
+            <span class="brand-wordmark">Kakshagram</span>
+          </div>
+
+          <nav class="kg-sidebar-nav" aria-label="Desktop Tabs">
+            <button type="button" class="kg-side-btn active" data-kg-nav="home">
+              <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
+              <span class="kg-side-label">Home</span>
+            </button>
+            <button type="button" class="kg-side-btn" data-kg-nav="reels">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M10 8.5l6 3.5-6 3.5V8.5z"/></svg>
+              <span class="kg-side-label">Reels</span>
+            </button>
+            <button type="button" class="kg-side-btn" data-kg-nav="inbox">
+              <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+              <span class="kg-side-label">Messages</span>
+            </button>
+            <button type="button" class="kg-side-btn" data-kg-nav="search">
+              <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span class="kg-side-label">Search</span>
+            </button>
+            <button type="button" id="btn-kg-notifications" class="kg-side-btn" data-kg-nav="notifications">
+              <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
+              <span class="kg-side-label">Notifications</span>
+            </button>
+            <button type="button" class="kg-side-btn" data-kg-nav="profile">
+              <span id="kg-side-avatar" class="kg-side-avatar"></span>
+              <span class="kg-side-label">Profile</span>
+            </button>
+            <button type="button" id="btn-kg-create" class="kg-side-btn" data-kg-nav="create">
+              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 8v8M8 12h8"/></svg>
+              <span class="kg-side-label">Create</span>
+            </button>
+          </nav>
+        </div>
+
+        <button type="button" id="btn-kg-more" class="kg-side-btn" aria-haspopup="true" aria-expanded="false">
+          <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+          <span class="kg-side-label">More</span>
+        </button>
+      </aside>
+
+      <!-- Desktop Slide-Out Notifications Drawer (397px) -->
+      <aside id="kg-notif-drawer" class="kg-notif-drawer kg-desktop-only hidden" aria-label="Notifications Drawer">
+        <div class="panel-title-row" style="margin-bottom: 4px;">
+          <h3 style="font-size: 20px; font-weight: 800;">Notifications</h3>
+          <button type="button" id="btn-kg-close-notif" class="modal-close" aria-label="Close Notifications">&times;</button>
+        </div>
+        <button type="button" id="btn-kg-notif-upasthiti" class="btn btn-saffron btn-sm btn-full">Open Upasthiti Attendance</button>
+        <div id="kg-notif-list" class="admin-list"></div>
+      </aside>
+
+      <!-- Desktop More Popover -->
+      <div id="kg-more-popover" class="kg-more-popover kg-desktop-only hidden" role="menu">
+        <button type="button" id="btn-more-settings" class="kg-more-item" role="menuitem"><span>Settings &amp; Docs</span></button>
+        <button type="button" id="btn-more-saved" class="kg-more-item" role="menuitem"><span>Saved</span></button>
+        <button type="button" id="btn-more-appearance" class="kg-more-item" role="menuitem"><span>Switch Appearance</span></button>
+        <button type="button" id="btn-more-nayaka" class="kg-more-item is-accent hidden" role="menuitem"><span>Nāyaka-Maṇḍala</span></button>
+        <button type="button" id="btn-more-cr-panel" class="kg-more-item is-accent hidden" role="menuitem"><span>CR Control Panel</span></button>
+        <button type="button" id="btn-more-logout" class="kg-more-item" role="menuitem" style="color: #f87171;"><span>Log out</span></button>
+      </div>
+
+      <!-- Desktop Floating Messages Pill -->
+      <button type="button" id="kg-floating-messages" class="kg-floating-messages kg-desktop-only" aria-label="Open Messages">
+        <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+        <span>Messages</span>
+      </button>
+
+      <!-- Top Header (3-Column Mobile Header) -->
+      <header class="top-header mobile-top-header">
         <div id="header-left" class="header-left"></div>
         <div class="header-center">
           <span class="brand-wordmark">Kakshagram</span>
@@ -128,32 +216,40 @@
       <!-- Tab Content Viewport -->
       <main id="main-content" class="main-content">
 
-        <!-- TAB 1: HOME (Stories + Notices Feed) -->
+        <!-- TAB 1: HOME (Stories + Notices Feed + Desktop Right Rail) -->
         <section id="tab-home" class="tab-panel active" aria-label="Home Feed">
-          <div class="stories-section">
-            <div id="stories-bar" class="stories-bar" role="list" aria-label="Class Stories"></div>
+          <div class="kg-home-layout">
+            <div class="kg-home-center">
+              <div class="stories-section">
+                <div id="stories-bar" class="stories-bar" role="list" aria-label="Class Stories"></div>
+              </div>
+              <div id="home-trackers-section" class="home-trackers-section hidden" aria-label="Pending Trackers"></div>
+              <div id="feed-list" class="feed-list" aria-live="polite"></div>
+            </div>
+            <aside id="kg-right-rail" class="kg-right-rail kg-desktop-only" aria-label="Class Panel"></aside>
           </div>
-          <div id="home-trackers-section" class="home-trackers-section hidden" aria-label="Pending Trackers"></div>
-          <div id="feed-list" class="feed-list" aria-live="polite"></div>
         </section>
 
         <!-- TAB 2: REELS (Vertical Scroll-Snap Shorts & Club Ads) -->
         <section id="tab-reels" class="tab-panel" aria-label="Academic Reels">
-          <div class="reels-top-bar">
-            <button id="btn-reels-back" class="reels-top-btn" type="button" title="Back to Home" aria-label="Back to Home">
-              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5M12 19l-7-7 7-7"/></svg>
-            </button>
-            <span class="reels-top-title">Reels</span>
-            <button id="btn-reels-create" class="reels-top-btn hidden" type="button" title="Add Reel or Club Ad" aria-label="Add Reel or Club Ad">
-              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
-            </button>
+          <div class="kg-reels-stage">
+            <div class="reels-top-bar">
+              <button id="btn-reels-back" class="reels-top-btn" type="button" title="Back to Home" aria-label="Back to Home">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M19 12H5M12 19l-7-7 7-7"/></svg>
+              </button>
+              <span class="reels-top-title">Reels</span>
+              <button id="btn-reels-create" class="reels-top-btn hidden" type="button" title="Add Reel or Club Ad" aria-label="Add Reel or Club Ad">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+              </button>
+            </div>
+            <div id="reels-container" class="reels-container" aria-live="polite"></div>
           </div>
-          <div id="reels-container" class="reels-container" aria-live="polite"></div>
         </section>
 
-        <!-- TAB 3: CHAT (Instagram DM Order: Top Bar -> Search -> Notes -> Filter Pills -> 3 Authority Chats) -->
+        <!-- TAB 3: CHAT (Split Pane on Desktop, Single Stack on Mobile) -->
         <section id="tab-inbox" class="tab-panel" aria-label="Chat and Helpdesk">
-          <div class="panel-pad">
+          <div class="kg-inbox-layout">
+            <div class="panel-pad">
             <div class="chat-top-bar" id="chat-stealth-header">
               <div class="chat-semester-wrap">
                 <button type="button" id="chat-semester-trigger" class="chat-semester-trigger" aria-haspopup="listbox" aria-expanded="false">
@@ -221,11 +317,19 @@
               <div id="inbox-dm-list" class="dm-list"></div>
             </div>
           </div>
+            <div id="kg-inbox-thread-pane" class="kg-inbox-thread-pane kg-desktop-only">
+              <div class="kg-inbox-thread-empty">
+                <svg viewBox="0 0 24 24" style="width:44px;height:44px;color:#f59e0b;"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
+                <strong style="font-size:16px;color:#f8fafc;">Your Authority Messages</strong>
+                <p style="font-size:13px;">Select CR, ACR, or your Batch BR on the left to send or review queries.</p>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- TAB 4: SEARCH (Pill Search + Save Icon + 12-Tile Grid) -->
         <section id="tab-search" class="tab-panel" aria-label="Search Archived Notices and Resources">
-          <div class="panel-pad">
+          <div class="panel-pad kg-explore-wrap">
             <div class="search-top-bar">
               <div class="search-input-wrap search-pill-wrap" style="flex: 1; margin-bottom: 0;">
                 <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true">
@@ -259,73 +363,84 @@
           </div>
         </section>
 
-        <!-- TAB 5: PROFILE & TIMETABLE -->
+        <!-- TAB 5: PROFILE & 3-TAB SYSTEM -->
         <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
-          <div class="profile-top-bar">
-            <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Amātya Access" aria-label="Unlock Amātya">
-              <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
-            </button>
-            <div class="profile-top-center">
-              <span class="profile-top-title">Profile</span>
-              <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Amātya</button>
-            </div>
-            <div class="header-right">
-              <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+          <div class="kg-profile-wrap">
+            <div class="profile-top-bar">
+              <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Amātya Access" aria-label="Unlock Amātya">
+                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
               </button>
-              <button id="btn-profile-menu" class="header-plain-btn" type="button" title="Exports &amp; Result Links" aria-label="Open Menu">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
-              </button>
-            </div>
-          </div>
-
-          <div class="panel-pad">
-            <div id="profile-card" class="profile-card"></div>
-
-            <div id="profile-highlights-section" class="profile-highlights-section"></div>
-
-            <div class="segmented-control" id="profile-sub-tabs">
-              <button type="button" class="seg-btn active" data-profile-tab="timetable">Timetable</button>
-              <button type="button" class="seg-btn" data-profile-tab="saved">Saved</button>
+              <div class="profile-top-center">
+                <span class="profile-top-title">Profile</span>
+                <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Amātya</button>
+              </div>
+              <div class="header-right">
+                <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
+                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                </button>
+                <button id="btn-profile-menu" class="header-plain-btn" type="button" title="Class Drawer" aria-label="Open Menu">
+                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+                </button>
+              </div>
             </div>
 
-            <div id="profile-timetable-panel" class="timetable-section">
-              <div class="panel-title-row">
-                <div>
-                  <h3 class="panel-title">Batch Timetable</h3>
-                  <p class="muted-text" id="timetable-subtitle">Weekly schedule</p>
+            <div class="panel-pad">
+              <div id="profile-card" class="profile-card"></div>
+
+              <div id="profile-highlights-section" class="profile-highlights-section"></div>
+
+              <div class="segmented-control" id="profile-sub-tabs">
+                <button type="button" class="seg-btn active" data-profile-tab="posts">Posts</button>
+                <button type="button" class="seg-btn" data-profile-tab="notices">Notices &amp; Results</button>
+                <button type="button" class="seg-btn" data-profile-tab="saved">Saved</button>
+              </div>
+
+              <div id="profile-posts-panel">
+                <div id="profile-user-posts-grid" class="feed-list"></div>
+              </div>
+
+              <div id="profile-notices-panel" class="hidden">
+                <div id="profile-notices-list"></div>
+              </div>
+
+              <div id="profile-saved-panel" class="hidden">
+                <div id="saved-posts-list" class="feed-list"></div>
+              </div>
+
+              <div id="profile-timetable-panel" class="timetable-section hidden">
+                <div class="panel-title-row">
+                  <div>
+                    <h3 class="panel-title">Batch Timetable</h3>
+                    <p class="muted-text" id="timetable-subtitle">Weekly schedule</p>
+                  </div>
+                  <button id="btn-add-timetable" class="btn btn-primary btn-sm hidden" type="button">+ Add Slot</button>
                 </div>
-                <button id="btn-add-timetable" class="btn btn-primary btn-sm hidden" type="button">+ Add Slot</button>
+
+                <div id="timetable-batch-chips" class="chip-row">
+                  <button type="button" class="chip" data-tt-batch="B1">B1</button>
+                  <button type="button" class="chip" data-tt-batch="B2">B2</button>
+                  <button type="button" class="chip" data-tt-batch="B3">B3</button>
+                </div>
+
+                <div id="timetable-day-tabs" class="day-tabs" role="tablist" aria-label="Days of Week">
+                  <button type="button" class="day-tab" data-day="Monday">Mon</button>
+                  <button type="button" class="day-tab" data-day="Tuesday">Tue</button>
+                  <button type="button" class="day-tab" data-day="Wednesday">Wed</button>
+                  <button type="button" class="day-tab" data-day="Thursday">Thu</button>
+                  <button type="button" class="day-tab" data-day="Friday">Fri</button>
+                  <button type="button" class="day-tab" data-day="Saturday">Sat</button>
+                </div>
+
+                <div id="timetable-list" class="timetable-list"></div>
               </div>
-
-              <div id="timetable-batch-chips" class="chip-row">
-                <button type="button" class="chip" data-tt-batch="B1">B1</button>
-                <button type="button" class="chip" data-tt-batch="B2">B2</button>
-                <button type="button" class="chip" data-tt-batch="B3">B3</button>
-              </div>
-
-              <div id="timetable-day-tabs" class="day-tabs" role="tablist" aria-label="Days of Week">
-                <button type="button" class="day-tab" data-day="Monday">Mon</button>
-                <button type="button" class="day-tab" data-day="Tuesday">Tue</button>
-                <button type="button" class="day-tab" data-day="Wednesday">Wed</button>
-                <button type="button" class="day-tab" data-day="Thursday">Thu</button>
-                <button type="button" class="day-tab" data-day="Friday">Fri</button>
-                <button type="button" class="day-tab" data-day="Saturday">Sat</button>
-              </div>
-
-              <div id="timetable-list" class="timetable-list"></div>
-            </div>
-
-            <div id="profile-saved-panel" class="hidden">
-              <div id="saved-posts-list" class="feed-list"></div>
             </div>
           </div>
         </section>
 
       </main>
 
-      <!-- Bottom 5-Tab Navigation -->
-      <nav class="bottom-nav" aria-label="Main Navigation">
+      <!-- Bottom 5-Tab Navigation (Mobile < 1024px) -->
+      <nav class="bottom-nav mobile-bottom-nav" aria-label="Main Navigation">
         <button type="button" class="nav-btn active" data-tab="home" aria-label="Home">
           <svg viewBox="0 0 24 24" class="nav-icon"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5V20a1 1 0 01-1 1h-5.5v-6h-5v6H4a1 1 0 01-1-1v-9.5z"/></svg>
           <span>Home</span>
@@ -365,7 +480,7 @@
 
   <!-- Create / Edit Content Modal (Post, Story, Reel) -->
   <div id="modal-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-create-title">
-    <div class="modal-sheet">
+    <div class="modal-sheet kg-create-modal">
       <div class="modal-header">
         <h3 id="modal-create-title">Create Content</h3>
         <button type="button" class="modal-close" data-close-modal="modal-create" aria-label="Close">&times;</button>
@@ -417,6 +532,10 @@
         </div>
 
         <div id="create-share-attach-box" class="share-attach-box">
+          <div id="kg-create-dropzone" class="kg-desktop-dropzone kg-desktop-only">
+            <span style="font-size: 13px; font-weight: 700; color: #f8fafc;">Drag PDFs, docs, or photos here</span>
+            <button type="button" id="btn-kg-select-computer" class="btn btn-saffron btn-xs">Select From Computer</button>
+          </div>
           <div id="create-share-status" class="share-status-badge hidden"></div>
           <div class="share-attach-row">
             <button type="button" id="btn-create-attach-file" class="btn btn-secondary btn-xs share-attach-btn">
@@ -459,24 +578,6 @@
         <div class="form-group" id="create-deadline-group">
           <label for="create-deadline-at">Deadline (optional)</label>
           <input id="create-deadline-at" type="datetime-local" />
-        </div>
-
-        <div id="create-poll-wrapper" class="poll-create-box">
-          <label class="toggle-row" for="create-poll-toggle">
-            <input id="create-poll-toggle" type="checkbox" />
-            <span>Add Poll</span>
-          </label>
-          <div id="create-poll-options" class="poll-options-inputs hidden">
-            <div id="create-poll-list" class="stack-form" style="gap: 8px;"></div>
-            <button type="button" id="btn-add-poll-option" class="btn btn-secondary btn-xs">+ Add Option</button>
-            <div class="form-group" style="margin-top: 4px;">
-              <label for="create-poll-confidentiality">Voter Visibility</label>
-              <select id="create-poll-confidentiality">
-                <option value="authorities">Authorities Only</option>
-                <option value="anonymous">Anonymous</option>
-              </select>
-            </div>
-          </div>
         </div>
 
         <div class="form-group hidden" id="create-youtube-group">
@@ -636,18 +737,6 @@
           </div>
           <div id="admin-semesters-list" class="admin-list" style="margin-top: 10px;"></div>
           <p class="post-subline" style="margin-top: 6px;">Bulk Archive marks old posts, reels &amp; trackers as archived without deleting them.</p>
-        </div>
-
-        <div class="card-box stack-form">
-          <span class="filter-label" style="margin-bottom: 0;">Global Poll Voter Visibility</span>
-          <div class="form-row">
-            <select id="admin-global-poll-visibility" class="role-select">
-              <option value="authorities">Authorities (CR, ACR, BR)</option>
-              <option value="cr_only">CR Only</option>
-              <option value="anonymous">Anonymous (Hidden for all)</option>
-            </select>
-            <button id="btn-save-poll-visibility" type="button" class="btn btn-primary btn-xs">Save</button>
-          </div>
         </div>
 
         <div class="card-box stack-form">
@@ -825,12 +914,12 @@
     </div>
   </div>
 
-  <!-- Poll Voters Breakdown Modal (CR/ACR/BR) -->
+  <!-- Likes & Acknowledgements Modal -->
   <div id="modal-voters" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="voters-modal-title">
     <div class="modal-sheet modal-sheet-tall">
       <div class="modal-header">
         <div>
-          <h3 id="voters-modal-title">Poll Voters</h3>
+          <h3 id="voters-modal-title">Reactions</h3>
           <p id="voters-modal-summary" class="muted-text"></p>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-voters" aria-label="Close">&times;</button>
@@ -853,8 +942,7 @@
       <div id="tracker-dash-progress" class="tracker-dash-progress"></div>
 
       <div class="tracker-dash-actions">
-        <button type="button" id="btn-copy-pending-wa" class="btn btn-secondary btn-sm">Copy Pending for WhatsApp</button>
-        <button type="button" id="btn-export-tracker-csv" class="btn btn-primary btn-sm">Export CSV</button>
+        <button type="button" id="btn-copy-pending-wa" class="btn btn-secondary btn-sm btn-full">Copy Pending for WhatsApp</button>
       </div>
 
       <div class="segmented-control" id="tracker-dash-tabs">
@@ -926,23 +1014,24 @@
     </div>
   </div>
 
-  <!-- Amātya / Mūla-Tantra Password Unlock Modal -->
+  <!-- Sanskrit Terminal Gates (Amātya / Mūla-Tantra) -->
   <div id="modal-tier-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tier-auth-title">
-    <div class="modal-sheet">
-      <div class="modal-header">
+    <div class="modal-sheet kg-terminal-sheet">
+      <div class="kg-terminal-header">
         <div>
-          <h3 id="tier-auth-title">Amātya</h3>
-          <p id="tier-auth-subtitle" class="muted-text">Enter authority password</p>
+          <span id="tier-auth-eyebrow" class="kg-gate-eyebrow">Amātya · Gate II</span>
+          <h3 id="tier-auth-title" class="kg-gate-headline">Nāyakaḥ praviśatu</h3>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-tier-auth" aria-label="Close">&times;</button>
       </div>
       <form id="form-tier-auth" class="stack-form">
         <input type="hidden" id="tier-auth-target" value="2" />
-        <div class="form-group">
-          <label for="tier-auth-password">Password</label>
-          <input id="tier-auth-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
+        <div class="kg-terminal-prompt-box">
+          <span class="kg-terminal-prompt">kūṭa-śabda &gt;</span>
+          <input id="tier-auth-password" class="kg-terminal-input" type="password" required autocomplete="current-password" placeholder="enter passcode" />
         </div>
-        <button type="submit" class="btn btn-primary btn-full">Verify &amp; Unlock</button>
+        <div id="tier-auth-status" class="kg-gate-status" role="status" aria-live="polite"></div>
+        <button type="submit" class="btn kg-gate-submit btn-full">Enter Gate</button>
       </form>
     </div>
   </div>
@@ -964,7 +1053,7 @@
         <button type="button" class="seg-btn" data-drawer-tab="result">Result</button>
       </div>
 
-      <!-- TAB 1: TIMELINE (Timetable PDF, Semester Plan, Holiday List, Amātya/Mūla-Tantra Student Directory CSV) -->
+      <!-- TAB 1: TIMELINE (Timetable PDF, Semester Plan, Holiday List) -->
       <div id="drawer-panel-timeline" class="stack-form">
         <div class="panel-title-row" style="margin-bottom: 4px;">
           <span class="filter-label" style="margin-bottom: 0;">Semester Plan, Timetable &amp; Holidays</span>
@@ -987,14 +1076,6 @@
         </form>
 
         <div id="drawer-timeline-list" class="admin-list"></div>
-
-        <div id="drawer-directory-export-box" class="card-box hidden" style="margin-top: 6px;">
-          <div class="panel-title-row" style="margin-bottom: 6px;">
-            <span class="filter-label" style="margin-bottom: 0;">Student Directory Export</span>
-            <span class="pill-badge pill-saffron">Amātya / Mūla-Tantra</span>
-          </div>
-          <button type="button" id="btn-export-directory-csv" class="btn btn-secondary btn-sm btn-full">Export Student Info CSV / Excel</button>
-        </div>
       </div>
 
       <!-- TAB 2: EXAM (Assessment Details, CIA / Exam Schedules, Exam Guidelines) -->
@@ -1022,15 +1103,9 @@
         <div id="drawer-exam-list" class="admin-list"></div>
       </div>
 
-      <!-- TAB 3: RESULT (Poll Results + Official Test / Exam Result Drive Links) -->
+      <!-- TAB 3: RESULT (Official Test / Exam Result Drive Links) -->
       <div id="drawer-panel-result" class="stack-form hidden">
         <div class="panel-title-row" style="margin-bottom: 4px;">
-          <span class="filter-label" style="margin-bottom: 0;">Poll Results</span>
-          <button type="button" id="btn-export-polls-csv" class="btn btn-primary btn-xs">Export Poll CSV</button>
-        </div>
-        <div id="drawer-poll-results-list" class="admin-list"></div>
-
-        <div class="panel-title-row" style="margin-top: 8px; margin-bottom: 4px;">
           <span class="filter-label" style="margin-bottom: 0;">Exam &amp; Test Result Drive Links</span>
           <button type="button" id="btn-toggle-add-result-link" class="btn btn-primary btn-xs hidden">+ Add Link</button>
         </div>
@@ -1306,8 +1381,7 @@
           </div>
           <div id="att-sheet-meta" class="post-subline"></div>
           <div class="tracker-dash-actions">
-            <button type="button" id="btn-att-finalize" class="btn btn-danger btn-xs">Finalize Sheet</button>
-            <button type="button" id="btn-att-export-csv" class="btn btn-saffron btn-xs">Export CSV</button>
+            <button type="button" id="btn-att-finalize" class="btn btn-danger btn-xs btn-full">Finalize Sheet</button>
           </div>
           <div id="att-filter-tabs" class="segmented-control" style="margin-bottom: 6px;">
             <button type="button" class="seg-btn active" data-att-filter="all">All</button>
@@ -1326,7 +1400,7 @@
       <div class="modal-header">
         <div>
           <h3 id="onboarding-extra-title">Complete Student Details</h3>
-          <p class="muted-text">One-time verification details stored privately for class records &amp; directory CSV.</p>
+          <p class="muted-text">One-time verification details stored privately for class records.</p>
         </div>
       </div>
       <form id="form-onboarding-extra" class="stack-form">

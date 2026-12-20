@@ -43,7 +43,6 @@ function createDefaultAppConfig() {
     custom_role_full_title: 'Special Representative',
     custom_role_label: 'Custom Rep',
     custom_role_public_identity: true,
-    poll_visibility_mode: 'authorities',
     attendance_locked_by_cr: false,
     faculty_directory: [],
     semester_plan_url: '',
@@ -64,6 +63,7 @@ export const appState = {
   batchesByCode: {},
   batchesById: {},
   profilesById: {},
+  nayakaProfiles: [],
   appConfig: createDefaultAppConfig(),
   hasLoadedAppConfig: false,
   accessTier: 1,
@@ -602,7 +602,6 @@ export async function loadAppConfigCache(forceRefresh = false) {
         if (k === 'custom_role_full_title') config.custom_role_full_title = v || 'Special Representative';
         if (k === 'custom_role_label') config.custom_role_label = v || config.custom_role_short_code || 'Custom Rep';
         if (k === 'custom_role_public_identity') config.custom_role_public_identity = parseBoolConfigVal(v, true);
-        if (k === 'poll_visibility_mode' && v) config.poll_visibility_mode = String(v);
         if (k === 'attendance_locked_by_cr') config.attendance_locked_by_cr = parseBoolConfigVal(v, false);
         if (k === 'faculty_directory') config.faculty_directory = parseJsonConfigVal(v, []);
         if (k === 'semester_plan_url') config.semester_plan_url = v || '';
@@ -633,7 +632,6 @@ export async function loadAppConfigCache(forceRefresh = false) {
       if (row.custom_role_public_identity !== undefined) {
         config.custom_role_public_identity = parseBoolConfigVal(row.custom_role_public_identity, true);
       }
-      if (row.poll_visibility_mode) config.poll_visibility_mode = row.poll_visibility_mode;
       if (row.attendance_locked_by_cr !== undefined) {
         config.attendance_locked_by_cr = parseBoolConfigVal(row.attendance_locked_by_cr, false);
       }
@@ -728,6 +726,36 @@ export async function loadBatchesCache() {
   });
 }
 
+export async function loadNayakaPublicProfiles(forceRefresh = false) {
+  if (!supabase) return appState.nayakaProfiles;
+  if (!forceRefresh && Array.isArray(appState.nayakaProfiles) && appState.nayakaProfiles.length > 0) {
+    return appState.nayakaProfiles;
+  }
+
+  try {
+    const { data, error } = await supabase.rpc('get_nayaka_public_profiles');
+    if (error) {
+      console.warn('get_nayaka_public_profiles rpc warning:', error.message);
+      return appState.nayakaProfiles;
+    }
+
+    const list = Array.isArray(data) ? data : [];
+    appState.nayakaProfiles = list.map((p) => ({
+      ...p,
+      batch: appState.batchesById[p.batch_id] || p.batch_code || ''
+    }));
+
+    appState.nayakaProfiles.forEach((p) => {
+      if (p?.id && !appState.profilesById[p.id]) {
+        appState.profilesById[p.id] = p;
+      }
+    });
+  } catch (err) {
+    console.warn('loadNayakaPublicProfiles failed:', err);
+  }
+  return appState.nayakaProfiles;
+}
+
 export async function loadProfilesCache(forceRefresh = false) {
   if (!supabase) return appState.profilesById;
   if (!forceRefresh && Object.keys(appState.profilesById).length > 0) {
@@ -738,7 +766,10 @@ export async function loadProfilesCache(forceRefresh = false) {
     .from('profiles')
     .select('*');
 
-  if (error) throw error;
+  if (error) {
+    await loadNayakaPublicProfiles(forceRefresh);
+    return appState.profilesById;
+  }
 
   appState.profilesById = {};
   (data || []).forEach((p) => {
@@ -747,6 +778,7 @@ export async function loadProfilesCache(forceRefresh = false) {
       batch: appState.batchesById[p.batch_id] || ''
     };
   });
+  await loadNayakaPublicProfiles(false);
   return appState.profilesById;
 }
 

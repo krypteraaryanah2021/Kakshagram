@@ -4,6 +4,7 @@ import {
   appState,
   closeModal,
   escapeHtml,
+  getAuthorDisplayIdentity,
   getInitials,
   getStoredAccessTier,
   hasAuthorityFlag,
@@ -14,6 +15,7 @@ import {
   isSupabaseConfigured,
   loadAppConfigCache,
   loadBatchesCache,
+  loadNayakaPublicProfiles,
   openModal,
   sanitizeAvatarUrl,
   setLoading,
@@ -21,8 +23,21 @@ import {
   showToast,
   supabase
 } from './config.js';
-import { initFeedModule, loadHomeFeed, loadReelsFeed, loadSearchCatalog } from './feed.js';
-import { initInboxAndProfileModule, loadInboxTab, loadProfileTab } from './inbox.js';
+import {
+  initFeedModule,
+  loadHomeFeed,
+  loadReelsFeed,
+  loadSearchCatalog,
+  renderDesktopNotificationsDrawer
+} from './feed.js';
+import {
+  initInboxAndProfileModule,
+  loadInboxTab,
+  loadProfileTab,
+  openNotesFilterInInbox,
+  openProfileSavedTab,
+  openProfileTimetableSubView
+} from './inbox.js';
 import {
   initAdminModule,
   openAdminModal,
@@ -38,6 +53,14 @@ import {
   getPendingShareAfterUnlock,
   setPendingShareAfterUnlock
 } from './share.js';
+import { initSanskritGates, openSanskritGate } from './sanskrit_gates.js';
+import {
+  getSavedInitialRoute,
+  initHashRouter,
+  initPullToRefresh,
+  initVisibilitySync,
+  syncUrlHashRoute
+} from './app_ux_helpers.js';
 
 const VIEWS = ['view-login', 'view-onboarding', 'view-pending', 'view-app'];
 
@@ -318,6 +341,17 @@ function syncTierControlsVisibility() {
   if (searchEditFiltersBtn) {
     searchEditFiltersBtn.classList.toggle('hidden', !unlocked3);
   }
+
+  const moreNayakaBtn = document.getElementById('btn-more-nayaka');
+  if (moreNayakaBtn) {
+    moreNayakaBtn.classList.toggle('hidden', !eligible2);
+    moreNayakaBtn.textContent = unlocked2 ? 'Lock Amātya (Sabhya View)' : 'Nāyaka-Maṇḍala';
+  }
+
+  const moreCrBtn = document.getElementById('btn-more-cr-panel');
+  if (moreCrBtn) {
+    moreCrBtn.classList.toggle('hidden', appState.profile?.role !== 'CR');
+  }
 }
 
 export async function lockToLevel1() {
@@ -339,31 +373,11 @@ export function openTierUnlockModal(targetTier = 2) {
     return;
   }
 
-  const targetInput = document.getElementById('tier-auth-target');
-  const titleEl = document.getElementById('tier-auth-title');
-  const subEl = document.getElementById('tier-auth-subtitle');
-  const passInput = document.getElementById('tier-auth-password');
-
-  if (targetInput) targetInput.value = String(targetTier);
-  if (titleEl) {
-    titleEl.textContent = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
-  }
-  if (subEl) {
-    subEl.textContent = 'Enter authority password';
-  }
-  if (passInput) passInput.value = '';
-
-  openModal('modal-tier-auth');
-  setTimeout(() => passInput?.focus(), 60);
+  openSanskritGate(targetTier);
 }
 
-async function handleTierAuthSubmit(event) {
-  event.preventDefault();
-  if (!supabase || !appState.profile) return;
-
-  const targetTier = Number(document.getElementById('tier-auth-target')?.value || 2);
-  const password = document.getElementById('tier-auth-password')?.value || '';
-
+async function handleVerifiedSanskritGateUnlock(targetTier) {
+  if (!appState.profile) return;
   if (targetTier === 3 && appState.profile.role !== 'CR') {
     showToast('Mūla-Tantra is restricted to CR.', 'error');
     return;
@@ -373,42 +387,23 @@ async function handleTierAuthSubmit(event) {
     return;
   }
 
-  setLoading(true);
-  try {
-    const { data, error } = await supabase.rpc('verify_tier_password', {
-      p_tier: targetTier,
-      p_password: password
-    });
-    if (error) throw error;
+  setStoredAccessTier(targetTier);
+  await refreshAccessLevelUI();
+  const tierName = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
+  showToast(`${tierName} unlocked for this session.`, 'success');
 
-    if (!data) {
-      showToast('Incorrect authority password.', 'error');
-      return;
-    }
-
-    setStoredAccessTier(targetTier);
-    closeModal('modal-tier-auth');
-    await refreshAccessLevelUI();
-    const tierName = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
-    showToast(`${tierName} unlocked for this session.`, 'success');
-
-    if (targetTier === 3) {
-      await openAdminModal();
-    } else {
-      const pendingShare = getPendingShareAfterUnlock();
-      if (pendingShare) {
-        clearPendingShareAfterUnlock();
-        if (hasAuthorityFlag('can_post')) {
-          await openCreateModalWithShare(pendingShare);
-        } else {
-          showToast('You do not have permission to publish posts.', 'error');
-        }
+  if (targetTier === 3) {
+    await openAdminModal();
+  } else {
+    const pendingShare = getPendingShareAfterUnlock();
+    if (pendingShare) {
+      clearPendingShareAfterUnlock();
+      if (hasAuthorityFlag('can_post')) {
+        await openCreateModalWithShare(pendingShare);
+      } else {
+        showToast('You do not have permission to publish posts.', 'error');
       }
     }
-  } catch (err) {
-    showToast(err.message || 'Password verification failed.', 'error');
-  } finally {
-    setLoading(false);
   }
 }
 
@@ -438,19 +433,7 @@ function renderHeaderActions() {
     </button>
   `;
 
-  document.getElementById('btn-header-create')?.addEventListener('click', () => {
-    if (isLevel2Unlocked()) {
-      if (hasAuthorityFlag('can_post') || hasAuthorityFlag('can_reel')) {
-        openCreateModal(hasAuthorityFlag('can_post') ? 'post' : 'reel');
-      } else {
-        showToast('Posting permission is disabled for your account.', 'info');
-      }
-    } else if (isLevel2Eligible(appState.profile, appState.appConfig)) {
-      openTierUnlockModal(2);
-    } else {
-      showToast('Only CR, ACR, or BR can create notices.', 'info');
-    }
-  });
+  document.getElementById('btn-header-create')?.addEventListener('click', handlePrimaryCreateAction);
 
   document.getElementById('btn-header-admin')?.addEventListener('click', () => {
     openAttendancePortal();
@@ -459,25 +442,116 @@ function renderHeaderActions() {
 
 export function renderBottomNavAvatar() {
   const avatarSlot = document.getElementById('nav-profile-avatar');
-  if (!avatarSlot) return;
+  const sideSlot = document.getElementById('kg-side-avatar');
 
   const avatarUrl = sanitizeAvatarUrl(appState.profile?.avatar_url);
-  if (avatarUrl) {
-    avatarSlot.innerHTML = `<img src="${escapeHtml(avatarUrl)}" alt="Profile" />`;
-    return;
-  }
-
   const fullName = appState.profile?.full_name;
-  if (fullName) {
-    avatarSlot.textContent = getInitials(fullName);
-    return;
-  }
+  const fallbackHtml = fullName
+    ? escapeHtml(getInitials(fullName))
+    : `<svg viewBox="0 0 24 24" class="nav-icon"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6"/></svg>`;
+  const html = avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="Profile" referrerpolicy="no-referrer" />` : fallbackHtml;
 
-  avatarSlot.innerHTML = `<svg viewBox="0 0 24 24" class="nav-icon"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20c0-3.5 3.6-6 8-6s8 2.5 8 6"/></svg>`;
+  if (avatarSlot) avatarSlot.innerHTML = html;
+  if (sideSlot) sideSlot.innerHTML = html;
 }
 
-export async function switchTab(tabName) {
+function syncDesktopShellState(tabName) {
+  const notifDrawer = document.getElementById('kg-notif-drawer');
+  const sidebar = document.getElementById('kg-sidebar');
+  const mainShell = document.getElementById('view-app');
+  const floatingMsgs = document.getElementById('kg-floating-messages');
+
+  const notifOpen = Boolean(notifDrawer && !notifDrawer.classList.contains('hidden'));
+  const slimActive = notifOpen || tabName === 'inbox' || tabName === 'reels' || tabName === 'search';
+
+  sidebar?.classList.toggle('is-slim', slimActive);
+  mainShell?.classList.toggle('has-slim-nav', slimActive);
+
+  document.querySelectorAll('#kg-sidebar [data-kg-nav]').forEach((btn) => {
+    const key = btn.dataset.kgNav;
+    const isActive = notifOpen ? key === 'notifications' : key === tabName;
+    btn.classList.toggle('active', isActive);
+  });
+
+  floatingMsgs?.classList.toggle('hidden', tabName === 'inbox');
+}
+
+async function renderDesktopRightRail() {
+  const rail = document.getElementById('kg-right-rail');
+  if (!rail || !appState.profile || window.innerWidth < 1024) return;
+
+  const me = appState.profile;
+  const myAvatar = sanitizeAvatarUrl(me.avatar_url);
+  const myBatch = appState.batchesById[me.batch_id] || 'Class';
+  let reps = [];
+  try {
+    reps = await loadNayakaPublicProfiles(false);
+  } catch {
+    reps = [];
+  }
+
+  rail.innerHTML = `
+    <div class="kg-rail-card">
+      <div class="kg-rail-user-row">
+        <div class="kg-rail-user-meta">
+          <div class="avatar-circle" style="width:44px;height:44px;">
+            ${myAvatar ? `<img src="${escapeHtml(myAvatar)}" alt="${escapeHtml(me.full_name)}" referrerpolicy="no-referrer" />` : escapeHtml(getInitials(me.full_name))}
+          </div>
+          <div style="min-width:0;">
+            <strong style="display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(me.full_name)}</strong>
+            <span class="muted-text" style="font-size:12px;">${escapeHtml(myBatch)} · Roll ${escapeHtml(me.roll_no || '—')}</span>
+          </div>
+        </div>
+        <button type="button" id="btn-rail-profile" class="btn btn-secondary btn-xs">Profile</button>
+      </div>
+    </div>
+
+    <div class="kg-rail-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong style="font-size:13px;color:#94a3b8;">Nāyaka-Maṇḍala</strong>
+        <button type="button" id="btn-rail-upasthiti" class="btn-link-subtle" style="color:#f59e0b;font-weight:700;font-size:12px;">Upasthiti</button>
+      </div>
+      ${
+        reps.length
+          ? reps
+              .slice(0, 6)
+              .map((rep) => {
+                const idt = getAuthorDisplayIdentity(rep, appState.appConfig);
+                const batchLabel = rep.batch_code || appState.batchesById[rep.batch_id] || 'ALL';
+                return `
+                  <div class="kg-rail-user-row">
+                    <div class="kg-rail-user-meta">
+                      <div class="avatar-circle" style="width:34px;height:34px;font-size:12px;">
+                        ${idt.avatarUrl ? `<img src="${escapeHtml(idt.avatarUrl)}" alt="${escapeHtml(idt.displayName)}" referrerpolicy="no-referrer" />` : escapeHtml(getInitials(idt.displayName))}
+                      </div>
+                      <div style="min-width:0;">
+                        <strong style="display:block;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(idt.displayName)}</strong>
+                        <span class="muted-text" style="font-size:11px;">${escapeHtml(idt.roleBadge)} · ${escapeHtml(batchLabel)}</span>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')
+          : `<div class="muted-text" style="font-size:12px;">Class representatives appear here.</div>`
+      }
+      <button type="button" id="btn-rail-messages" class="btn btn-secondary btn-sm btn-full">Message Authorities</button>
+    </div>
+
+    <p class="kg-rail-footer-note">Kakshagram Desktop Shell · Offline Class Governance</p>
+  `;
+
+  document.getElementById('btn-rail-profile')?.addEventListener('click', () => handleAppRoute('profile', true));
+  document.getElementById('btn-rail-upasthiti')?.addEventListener('click', () => openAttendancePortal());
+  document.getElementById('btn-rail-messages')?.addEventListener('click', () => handleAppRoute('inbox', true));
+}
+
+export async function switchTab(tabName, options = { syncHash: true }) {
   appState.activeTab = tabName;
+
+  document.getElementById('kg-notif-drawer')?.classList.add('hidden');
+  document.getElementById('kg-more-popover')?.classList.add('hidden');
+  document.getElementById('btn-kg-more')?.setAttribute('aria-expanded', 'false');
 
   document.querySelector('.top-header')?.classList.toggle('hidden', tabName !== 'home');
 
@@ -488,8 +562,13 @@ export async function switchTab(tabName) {
     panel.classList.toggle('active', panel.id === `tab-${tabName}`);
   });
 
+  syncDesktopShellState(tabName);
+  if (options?.syncHash !== false) {
+    syncUrlHashRoute(tabName);
+  }
+
   if (tabName === 'home') {
-    await loadHomeFeed();
+    await Promise.all([loadHomeFeed(), renderDesktopRightRail()]);
   } else if (tabName === 'reels') {
     await loadReelsFeed();
   } else if (tabName === 'inbox') {
@@ -499,6 +578,20 @@ export async function switchTab(tabName) {
   } else if (tabName === 'profile') {
     await loadProfileTab();
   }
+}
+
+async function handleAppRoute(routeName, syncHash = true) {
+  if (routeName === 'timetable') {
+    if (syncHash) syncUrlHashRoute('timetable');
+    await openProfileTimetableSubView();
+    return;
+  }
+  if (routeName === 'notes') {
+    if (syncHash) syncUrlHashRoute('notes');
+    await openNotesFilterInInbox();
+    return;
+  }
+  await switchTab(routeName || 'home', { syncHash });
 }
 
 function getLocalOnboardingFallbackKey(profileId) {
@@ -636,12 +729,42 @@ async function handleIncomingWebShare() {
   await openCreateModalWithShare(payload);
 }
 
+let uxHelpersInitialized = false;
+
 async function enterApprovedApp() {
   showView('view-app');
   renderHeaderActions();
   syncTierControlsVisibility();
   renderBottomNavAvatar();
-  await switchTab('home');
+
+  const initialRoute = getSavedInitialRoute();
+  await handleAppRoute(initialRoute, true);
+
+  if (!uxHelpersInitialized) {
+    uxHelpersInitialized = true;
+    initHashRouter({
+      onNavigateRoute: async (routeName) => {
+        if (!appState.profile?.is_approved) return;
+        await handleAppRoute(routeName, false);
+      }
+    });
+    initPullToRefresh({
+      containerSelector: '#main-content',
+      onRefresh: async () => {
+        if (!appState.profile?.is_approved) return;
+        await switchTab(appState.activeTab || 'home', { syncHash: false });
+      }
+    });
+    initVisibilitySync({
+      cooldownMs: 30000,
+      onSync: async () => {
+        if (!appState.profile?.is_approved) return;
+        await loadAppConfigCache(true);
+        await switchTab(appState.activeTab || 'home', { syncHash: false });
+      }
+    });
+  }
+
   await refreshPendingApprovalBadge();
   checkAndPromptExtraOnboarding(appState.profile);
   await handleIncomingWebShare();
@@ -649,13 +772,28 @@ async function enterApprovedApp() {
 
 /* ==================== BOOTSTRAP ==================== */
 
+function handlePrimaryCreateAction() {
+  if (isLevel2Unlocked()) {
+    if (hasAuthorityFlag('can_post') || hasAuthorityFlag('can_reel')) {
+      openCreateModal(hasAuthorityFlag('can_post') ? 'post' : 'reel');
+    } else {
+      showToast('Posting permission is disabled for your account.', 'info');
+    }
+  } else if (isLevel2Eligible(appState.profile, appState.appConfig)) {
+    openTierUnlockModal(2);
+  } else {
+    showToast('Only CR, ACR, or BR can create notices.', 'info');
+  }
+}
+
 function bindGlobalListeners() {
   document.getElementById('btn-google-login')?.addEventListener('click', signInWithGoogle);
   document.getElementById('form-onboarding')?.addEventListener('submit', handleOnboardingSubmit);
   document.getElementById('btn-onboard-logout')?.addEventListener('click', handleLogout);
   document.getElementById('btn-pending-logout')?.addEventListener('click', handleLogout);
-  document.getElementById('form-tier-auth')?.addEventListener('submit', handleTierAuthSubmit);
   document.getElementById('form-onboarding-extra')?.addEventListener('submit', handleExtraOnboardingSubmit);
+
+  initSanskritGates(handleVerifiedSanskritGateUnlock);
 
   document.getElementById('btn-refresh-approval')?.addEventListener('click', async () => {
     if (!appState.user) return;
@@ -681,12 +819,101 @@ function bindGlobalListeners() {
     }
   });
 
-  // Bottom Navigation Tabs
+  // Bottom Navigation Tabs (Mobile)
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const targetTab = btn.dataset.tab;
-      if (targetTab) switchTab(targetTab);
+      if (targetTab) handleAppRoute(targetTab, true);
     });
+  });
+
+  // Desktop Sidebar Navigation
+  document.querySelectorAll('#kg-sidebar [data-kg-nav]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const navKey = btn.dataset.kgNav;
+      if (navKey === 'create') {
+        handlePrimaryCreateAction();
+        return;
+      }
+      if (navKey === 'notifications') {
+        const drawer = document.getElementById('kg-notif-drawer');
+        const opening = drawer?.classList.contains('hidden');
+        drawer?.classList.toggle('hidden', !opening);
+        if (opening) {
+          renderDesktopNotificationsDrawer(document.getElementById('kg-notif-list'));
+        }
+        syncDesktopShellState(appState.activeTab || 'home');
+        return;
+      }
+      handleAppRoute(navKey, true);
+    });
+  });
+
+  document.getElementById('btn-kg-close-notif')?.addEventListener('click', () => {
+    document.getElementById('kg-notif-drawer')?.classList.add('hidden');
+    syncDesktopShellState(appState.activeTab || 'home');
+  });
+
+  document.getElementById('btn-kg-notif-upasthiti')?.addEventListener('click', () => {
+    document.getElementById('kg-notif-drawer')?.classList.add('hidden');
+    syncDesktopShellState(appState.activeTab || 'home');
+    openAttendancePortal();
+  });
+
+  document.getElementById('kg-floating-messages')?.addEventListener('click', () => {
+    handleAppRoute('inbox', true);
+  });
+
+  // Desktop More Popover
+  const moreBtn = document.getElementById('btn-kg-more');
+  const morePopover = document.getElementById('kg-more-popover');
+  moreBtn?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const opening = morePopover?.classList.contains('hidden');
+    morePopover?.classList.toggle('hidden', !opening);
+    moreBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+  });
+
+  document.getElementById('btn-more-settings')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    document.getElementById('btn-profile-menu')?.click();
+  });
+  document.getElementById('btn-more-saved')?.addEventListener('click', async () => {
+    morePopover?.classList.add('hidden');
+    await openProfileSavedTab();
+  });
+  document.getElementById('btn-more-appearance')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    showToast('Saffron-Dark Instagram Web theme is active.', 'info');
+  });
+  document.getElementById('btn-more-nayaka')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    if (isLevel2Unlocked()) {
+      lockToLevel1();
+    } else {
+      openTierUnlockModal(2);
+    }
+  });
+  document.getElementById('btn-more-cr-panel')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    if (isLevel3Unlocked()) {
+      openAdminModal();
+    } else {
+      openTierUnlockModal(3);
+    }
+  });
+  document.getElementById('btn-more-logout')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    handleLogout();
+  });
+
+  document.addEventListener('click', (event) => {
+    if (morePopover && !morePopover.classList.contains('hidden')) {
+      if (!event.target.closest('#kg-more-popover') && !event.target.closest('#btn-kg-more')) {
+        morePopover.classList.add('hidden');
+        moreBtn?.setAttribute('aria-expanded', 'false');
+      }
+    }
   });
 
   // Generic Modal Close Handlers

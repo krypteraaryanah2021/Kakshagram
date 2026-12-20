@@ -69,68 +69,6 @@ function populateBatchSelectForWrite(selectEl, preferredBatch = 'ALL') {
   }
 }
 
-function populatePollConfidentialityOptions(selectedValue = 'authorities') {
-  const confSelect = document.getElementById('create-poll-confidentiality');
-  if (!confSelect) return;
-
-  const canSeeCrOnly = isLevel3Unlocked();
-  const options = [
-    { value: 'authorities', label: 'Authorities Only' },
-    ...(canSeeCrOnly ? [{ value: 'cr_only', label: 'Only CR' }] : []),
-    { value: 'anonymous', label: 'Anonymous' }
-  ];
-
-  confSelect.innerHTML = options
-    .map((opt) => `<option value="${opt.value}">${opt.label}</option>`)
-    .join('');
-
-  const safeValue =
-    selectedValue === 'cr_only' && !canSeeCrOnly
-      ? 'authorities'
-      : options.some((opt) => opt.value === selectedValue)
-        ? selectedValue
-        : 'authorities';
-  confSelect.value = safeValue;
-}
-
-function renderPollOptionInputs(optionTexts = ['', ''], confidentiality = 'authorities') {
-  const listEl = document.getElementById('create-poll-list');
-  populatePollConfidentialityOptions(confidentiality);
-  const confSelect = document.getElementById('create-poll-confidentiality');
-  if (!listEl) return;
-
-  const items = optionTexts.length >= 2 ? optionTexts : ['', ''];
-  listEl.innerHTML = items
-    .map(
-      (val, idx) => `
-      <div class="poll-opt-row">
-        <input
-          type="text"
-          class="create-poll-option-input"
-          maxlength="80"
-          placeholder="Option ${idx + 1}"
-          value="${escapeHtml(val)}"
-        />
-        ${
-          items.length > 2
-            ? `<button type="button" class="btn btn-danger btn-xs" data-remove-poll-opt="${idx}" aria-label="Remove Option">&times;</button>`
-            : ''
-        }
-      </div>
-    `
-    )
-    .join('');
-
-  listEl.querySelectorAll('[data-remove-poll-opt]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.removePollOpt);
-      const currentVals = Array.from(listEl.querySelectorAll('.create-poll-option-input')).map((i) => i.value);
-      currentVals.splice(idx, 1);
-      renderPollOptionInputs(currentVals, confSelect?.value || 'authorities');
-    });
-  });
-}
-
 function setCreateTypeUI(type) {
   document.getElementById('create-content-type').value = type;
 
@@ -149,7 +87,6 @@ function setCreateTypeUI(type) {
   document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
   document.getElementById('create-deadline-group')?.classList.toggle('hidden', !isPost);
-  document.getElementById('create-poll-wrapper')?.classList.toggle('hidden', !isPost);
   document.getElementById('create-youtube-group')?.classList.toggle('hidden', !isReel);
 
   const bodyInput = document.getElementById('create-body');
@@ -206,49 +143,21 @@ function collectExtraSlidesInputs() {
   }));
 }
 
-function resetPollInputs() {
-  const toggle = document.getElementById('create-poll-toggle');
-  const box = document.getElementById('create-poll-options');
-  if (toggle) toggle.checked = false;
-  if (box) box.classList.add('hidden');
-  renderPollOptionInputs(['', ''], 'authorities');
-}
-
-export function openCreateModal(type = 'post', existingItem = null) {
-  if (type === 'story' || existingItem?.is_story) {
-    openStoryCreateModal(existingItem);
-    return;
-  }
-  if (type === 'reel') {
-    openReelCreateModal(existingItem);
-    return;
-  }
-
+export function openCreateModal(defaultType = 'post', existingItem = null) {
   if (!isLevel2Unlocked()) {
-    showToast('Unlock Amātya mode from Profile first.', 'error');
+    showToast('Unlock Amātya access first.', 'error');
     return;
   }
 
   const canPost = hasAuthorityFlag('can_post');
   const canReel = hasAuthorityFlag('can_reel');
   if (!canPost && !canReel) {
-    showToast('You do not have permission to publish posts or reels.', 'error');
-    return;
-  }
-
-  if (!canPost && canReel) {
-    openReelCreateModal(existingItem);
-    return;
-  }
-
-  if (existingItem && !canWriteToBatch(existingItem.batch_id)) {
-    showToast('You can only edit posts in your allowed batches.', 'error');
+    showToast('You do not have publishing permissions.', 'error');
     return;
   }
 
   const form = document.getElementById('form-create-content');
   form?.reset();
-  resetPollInputs();
   renderExtraSlidesInputs([]);
   setShareStatusBadge('', '');
   document.getElementById('btn-create-attach-file')?.classList.remove('is-highlighted');
@@ -304,21 +213,6 @@ export function openCreateModal(type = 'post', existingItem = null) {
         renderExtraSlidesInputs(existingItem.slides.slice(1));
       } else {
         renderExtraSlidesInputs([]);
-      }
-
-      if (Array.isArray(existingItem._pollOptions) && existingItem._pollOptions.length > 0) {
-        const toggle = document.getElementById('create-poll-toggle');
-        const box = document.getElementById('create-poll-options');
-        if (toggle) toggle.checked = true;
-        if (box) box.classList.remove('hidden');
-        const conf =
-          existingItem.poll_options && !Array.isArray(existingItem.poll_options)
-            ? existingItem.poll_options.confidentiality || 'authorities'
-            : 'authorities';
-        renderPollOptionInputs(
-          existingItem._pollOptions.map((opt) => opt.option_text || ''),
-          conf
-        );
       }
     }
   } else {
@@ -979,27 +873,8 @@ async function handleCreateSubmit(event) {
       return;
     }
 
-    const pollEnabled = contentType === 'post' && Boolean(document.getElementById('create-poll-toggle')?.checked);
-    const pollOptionTexts = pollEnabled
-      ? Array.from(document.querySelectorAll('#create-poll-list .create-poll-option-input'))
-          .map((el) => (el.value || '').trim())
-          .filter(Boolean)
-      : [];
-    const pollConfidentialityRaw = document.getElementById('create-poll-confidentiality')?.value || 'authorities';
-    const pollConfidentiality =
-      pollConfidentialityRaw === 'cr_only' && !isLevel3Unlocked() ? 'authorities' : pollConfidentialityRaw;
-    const pollMetaJson = pollEnabled
-      ? { confidentiality: pollConfidentiality, options: pollOptionTexts }
-      : null;
-
     if (!canWriteToBatch(batchId)) {
       showToast('You can only publish or edit posts within your allowed batches.', 'error');
-      setLoading(false);
-      return;
-    }
-
-    if (pollEnabled && pollOptionTexts.length < 2) {
-      showToast('Please enter at least 2 poll options.', 'error');
       setLoading(false);
       return;
     }
@@ -1026,17 +901,12 @@ async function handleCreateSubmit(event) {
         cta_url: ctaUrl,
         link_url: ctaUrl,
         deadline_at: deadlineAt,
-        batch_id: batchId,
-        poll_options: pollMetaJson
+        batch_id: batchId
       };
       const { error } = await updatePostWithFallback(postId, updatePayload);
       if (error) {
         console.error('Posts update error:', error.message, error.details);
         throw error;
-      }
-
-      if (contentType === 'post') {
-        await syncPostPollOptions(postId, pollEnabled ? pollOptionTexts : []);
       }
 
       showToast('Updated successfully!', 'success');
@@ -1059,27 +929,13 @@ async function handleCreateSubmit(event) {
         is_story: false,
         expires_at: null,
         semester: getActiveSemesterLabel(),
-        is_archived: false,
-        poll_options: pollMetaJson
+        is_archived: false
       };
 
-      const { data: insertedPost, error } = await insertPostWithFallback(postPayload);
+      const { error } = await insertPostWithFallback(postPayload);
       if (error) {
         console.error('Posts insert error:', error.message, error.details);
         throw error;
-      }
-
-      if (pollEnabled && insertedPost?.id) {
-        const optionRows = pollOptionTexts.map((text, idx) => ({
-          post_id: insertedPost.id,
-          option_text: text,
-          position: idx
-        }));
-        const { error: pollErr } = await supabase.from('poll_options').insert(optionRows);
-        if (pollErr) {
-          console.error('Poll options insert error:', pollErr.message, pollErr.details);
-          throw pollErr;
-        }
       }
 
       showToast('Notice published!', 'success');
@@ -1138,51 +994,6 @@ async function updatePostWithFallback(postId, payload) {
     return res;
   }
   return { error: new Error('Failed to update post.') };
-}
-
-async function syncPostPollOptions(postId, optionTexts) {
-  const { data: existing, error: fetchErr } = await supabase
-    .from('poll_options')
-    .select('*')
-    .eq('post_id', postId)
-    .order('position', { ascending: true })
-    .order('id', { ascending: true });
-
-  if (fetchErr) throw fetchErr;
-  const oldRows = existing || [];
-
-  if (!optionTexts.length) {
-    if (oldRows.length) {
-      const { error: delAllErr } = await supabase.from('poll_options').delete().eq('post_id', postId);
-      if (delAllErr) throw delAllErr;
-    }
-    return;
-  }
-
-  for (let i = 0; i < optionTexts.length; i += 1) {
-    if (oldRows[i]) {
-      if (oldRows[i].option_text !== optionTexts[i] || oldRows[i].position !== i) {
-        const { error: updErr } = await supabase
-          .from('poll_options')
-          .update({ option_text: optionTexts[i], position: i })
-          .eq('id', oldRows[i].id);
-        if (updErr) throw updErr;
-      }
-    } else {
-      const { error: insErr } = await supabase.from('poll_options').insert({
-        post_id: postId,
-        option_text: optionTexts[i],
-        position: i
-      });
-      if (insErr) throw insErr;
-    }
-  }
-
-  if (oldRows.length > optionTexts.length) {
-    const idsToRemove = oldRows.slice(optionTexts.length).map((r) => r.id);
-    const { error: delErr } = await supabase.from('poll_options').delete().in('id', idsToRemove);
-    if (delErr) throw delErr;
-  }
 }
 
 /* ==================== ADMIN APPROVALS & DIRECTORY ==================== */
@@ -1482,7 +1293,6 @@ function renderCustomRoleCard() {
 function renderAdminSemesterPanel() {
   const activeEl = document.getElementById('active-semester-label');
   const listEl = document.getElementById('admin-semesters-list');
-  const pollVisEl = document.getElementById('admin-global-poll-visibility');
 
   const active = getActiveSemesterLabel();
   const sems = getAvailableSemesters();
@@ -1540,9 +1350,6 @@ function renderAdminSemesterPanel() {
     });
   }
 
-  if (pollVisEl) {
-    pollVisEl.value = appState.appConfig?.poll_visibility_mode || 'authorities';
-  }
   const attLockToggle = document.getElementById('admin-attendance-lock-toggle');
   if (attLockToggle) {
     attLockToggle.checked = Boolean(appState.appConfig?.attendance_locked_by_cr);
@@ -2284,53 +2091,6 @@ async function handleCopyPendingWhatsApp() {
   }
 }
 
-function csvEscape(value) {
-  const str = value === null || value === undefined ? '' : String(value);
-  return `"${str.replace(/"/g, '""')}"`;
-}
-
-function handleExportTrackerCsv() {
-  if (!activeDashboardTask) return;
-  const task = activeDashboardTask;
-  const { pending, completed } = buildTrackerDashboardData(task);
-
-  const rows = [
-    ['Name', 'Email', 'Batch', 'Status', 'Timestamp'],
-    ...completed.map((s) => [
-      s.full_name,
-      s.email,
-      s.batchCode,
-      'Completed',
-      s.completedAt ? new Date(s.completedAt).toISOString() : ''
-    ]),
-    ...pending.map((s) => [
-      s.full_name,
-      s.email,
-      s.batchCode,
-      'Pending',
-      ''
-    ])
-  ];
-
-  const csvContent = rows.map((r) => r.map(csvEscape).join(',')).join('\r\n');
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-
-  const slug = task.title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '') || 'tracker';
-
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${slug}-status.csv`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-  showToast('CSV exported!', 'success');
-}
-
 async function setApprovalStatus(userId, approved) {
   setLoading(true);
   try {
@@ -2589,23 +2349,6 @@ export function initAdminModule() {
     renderReelCtaInputs(current);
   });
 
-  document.getElementById('create-poll-toggle')?.addEventListener('change', (event) => {
-    document.getElementById('create-poll-options')?.classList.toggle('hidden', !event.target.checked);
-  });
-
-  document.getElementById('btn-add-poll-option')?.addEventListener('click', () => {
-    const listEl = document.getElementById('create-poll-list');
-    const confSelect = document.getElementById('create-poll-confidentiality');
-    if (!listEl) return;
-    const currentVals = Array.from(listEl.querySelectorAll('.create-poll-option-input')).map((i) => i.value);
-    if (currentVals.length >= 6) {
-      showToast('Maximum 6 poll options allowed.', 'info');
-      return;
-    }
-    currentVals.push('');
-    renderPollOptionInputs(currentVals, confSelect?.value || 'authorities');
-  });
-
   document.getElementById('btn-assign-custom-role')?.addEventListener('click', async () => {
     if (!isLevel3Unlocked()) return;
     const enabled = Boolean(document.getElementById('custom-role-enabled-toggle')?.checked);
@@ -2665,21 +2408,6 @@ export function initAdminModule() {
       showToast(`Created & switched active semester to ${label}!`, 'success');
     } catch (err) {
       showToast(err.message || 'Could not create semester.', 'error');
-    } finally {
-      setLoading(false);
-    }
-  });
-
-  document.getElementById('btn-save-poll-visibility')?.addEventListener('click', async () => {
-    if (!isLevel3Unlocked()) return;
-    const mode = document.getElementById('admin-global-poll-visibility')?.value || 'authorities';
-    setLoading(true);
-    try {
-      await saveAppConfigFields({ poll_visibility_mode: mode });
-      showToast('Global poll voter visibility updated!', 'success');
-      await loadHomeFeed();
-    } catch (err) {
-      showToast(err.message || 'Could not update poll visibility.', 'error');
     } finally {
       setLoading(false);
     }
@@ -2876,11 +2604,13 @@ export function initAdminModule() {
   });
 
   document.getElementById('btn-copy-pending-wa')?.addEventListener('click', handleCopyPendingWhatsApp);
-  document.getElementById('btn-export-tracker-csv')?.addEventListener('click', handleExportTrackerCsv);
   document.getElementById('btn-archive-semester')?.addEventListener('click', handleArchiveCurrentSemester);
 
   const shareFileInput = document.getElementById('create-share-file-input');
   document.getElementById('btn-create-attach-file')?.addEventListener('click', () => {
+    shareFileInput?.click();
+  });
+  document.getElementById('btn-kg-select-computer')?.addEventListener('click', () => {
     shareFileInput?.click();
   });
   shareFileInput?.addEventListener('change', async (event) => {
@@ -2889,6 +2619,28 @@ export function initAdminModule() {
       await handleShareFileUploadToForm(file, { fillTitleIfEmpty: true });
     }
   });
+
+  const dropzone = document.getElementById('kg-create-dropzone');
+  if (dropzone) {
+    ['dragenter', 'dragover'].forEach((evt) => {
+      dropzone.addEventListener(evt, (event) => {
+        event.preventDefault();
+        dropzone.classList.add('is-dragover');
+      });
+    });
+    ['dragleave', 'drop'].forEach((evt) => {
+      dropzone.addEventListener(evt, (event) => {
+        event.preventDefault();
+        dropzone.classList.remove('is-dragover');
+      });
+    });
+    dropzone.addEventListener('drop', async (event) => {
+      const file = event.dataTransfer?.files?.[0];
+      if (file) {
+        await handleShareFileUploadToForm(file, { fillTitleIfEmpty: true });
+      }
+    });
+  }
 
   const reelPosterInput = document.getElementById('reel-poster-file-input');
   document.getElementById('btn-reel-upload-poster')?.addEventListener('click', () => {

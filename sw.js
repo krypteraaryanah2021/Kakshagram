@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kakshagram-v32';
+const CACHE_NAME = 'kakshagram-v33';
 
 const SHARE_DB_NAME = 'kakshagram-share-db';
 const SHARE_STORE_NAME = 'pending_shares';
@@ -8,6 +8,8 @@ const APP_SHELL_ASSETS = [
   './index.html',
   './manifest.json',
   './css/style.css',
+  './css/sanskrit_gates.css',
+  './css/desktop_web.css',
   './js/config.js',
   './js/auth.js',
   './js/feed.js',
@@ -15,6 +17,9 @@ const APP_SHELL_ASSETS = [
   './js/admin.js',
   './js/attendance.js',
   './js/share.js',
+  './js/sanskrit_gates.js',
+  './js/profile_3tab_notices.js',
+  './js/app_ux_helpers.js',
   './assets/icon-512.png'
 ];
 

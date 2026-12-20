@@ -36,6 +36,7 @@ import {
 import { switchTab } from './auth.js';
 import { openCreateModal, openLiveUpdateModal, openReelCreateModal, openStoryCreateModal } from './admin.js';
 import { openProfileSavedTab } from './inbox.js';
+import { getActiveTimetableDateIST } from './app_ux_helpers.js';
 
 const VIEWED_INSTANTS_STORAGE_KEY = 'kakshagram_viewed_instants_v1';
 const REEL_LIKES_STORAGE_KEY = 'kakshagram_reel_likes_v1';
@@ -57,8 +58,6 @@ let cachedHighlights = [];
 let activeViewerHighlight = null;
 let hasLoadedInstantsData = false;
 
-let cachedPollOptionsByPost = new Map();
-let cachedPollVotesByPost = new Map();
 let cachedHomeTrackers = [];
 let myCompletedTaskIds = new Set();
 let showCompletedHomeTrackers = false;
@@ -160,24 +159,6 @@ function toggleSavedReelLocal(reelId) {
     // Ignore quota errors
   }
   return savedNow;
-}
-
-function getPollConfidentiality(post) {
-  if (appState.appConfig?.poll_visibility_mode) {
-    return appState.appConfig.poll_visibility_mode;
-  }
-  if (post?.poll_options && !Array.isArray(post.poll_options)) {
-    return post.poll_options.confidentiality || 'authorities';
-  }
-  return 'authorities';
-}
-
-function canViewPollVoters(post) {
-  if (!isLevel2Unlocked()) return false;
-  const conf = getPollConfidentiality(post);
-  if (conf === 'anonymous') return false;
-  if (conf === 'cr_only') return appState.profile?.role === 'CR' && isLevel3Unlocked();
-  return true;
 }
 
 function formatRelativeAgo(isoString) {
@@ -367,36 +348,7 @@ function buildSmartInstants() {
 }
 
 function buildDailyTimetableCircularNote() {
-  const now = new Date();
-  const after6Pm = now.getHours() >= 18;
-  const dayIndex = now.getDay(); // 0=Sun..6=Sat
-
-  let targetDayIndex = dayIndex;
-  let noteTagLabel = '';
-
-  if (!after6Pm) {
-    if (dayIndex === 0) {
-      targetDayIndex = 1;
-      noteTagLabel = 'Next • Mon';
-    } else {
-      targetDayIndex = dayIndex;
-      noteTagLabel = `Today • ${SHORT_DAYS[targetDayIndex]}`;
-    }
-  } else {
-    const tomorrowIdx = (dayIndex + 1) % 7;
-    if (tomorrowIdx === 0) {
-      targetDayIndex = 1;
-      noteTagLabel = 'Next • Mon';
-    } else {
-      targetDayIndex = tomorrowIdx;
-      noteTagLabel = `Tomorrow • ${SHORT_DAYS[targetDayIndex]}`;
-    }
-  }
-
-  const deltaDays = targetDayIndex === dayIndex && !after6Pm ? 0 : ((targetDayIndex - dayIndex + 7) % 7 || 7);
-  const targetDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + deltaDays);
-  const targetDateKey = getLocalDateKey(targetDate);
-  const targetDayName = DAY_NAMES[targetDayIndex];
+  const { targetDateKey, targetDayName, noteTagLabel } = getActiveTimetableDateIST();
 
   const batchCode = appState.profile?.batches?.batch_code || appState.batchesById[appState.profile?.batch_id] || 'B1';
   const myBatchId = appState.profile?.batch_id;
@@ -449,7 +401,7 @@ function bindInstantRingClicks(containerEl) {
 
 /* ==================== PROFILE LOOKUP HELPER (Zero-Join JavaScript Mapping) ==================== */
 
-async function attachProfiles(rows, fkField = null, forceRefresh = false) {
+export async function attachProfiles(rows, fkField = null, forceRefresh = false) {
   if (!rows || !rows.length) return rows || [];
   const profilesMap = await loadProfilesCache(forceRefresh);
   rows.forEach((row) => {
@@ -1414,248 +1366,6 @@ async function toggleTrackerCompletion(taskId) {
   }
 }
 
-/* ==================== IN-POST POLLS HELPERS ==================== */
-
-async function loadPollsForPosts(postIds) {
-  cachedPollOptionsByPost = new Map();
-  cachedPollVotesByPost = new Map();
-  if (!postIds.length) return;
-
-  const [optsRes, votesRes] = await Promise.all([
-    supabase
-      .from('poll_options')
-      .select('*')
-      .in('post_id', postIds)
-      .order('position', { ascending: true })
-      .order('id', { ascending: true }),
-    supabase
-      .from('poll_votes')
-      .select('*')
-      .in('post_id', postIds)
-  ]);
-
-  if (optsRes.error) throw optsRes.error;
-  if (votesRes.error) throw votesRes.error;
-
-  (optsRes.data || []).forEach((opt) => {
-    if (!cachedPollOptionsByPost.has(opt.post_id)) {
-      cachedPollOptionsByPost.set(opt.post_id, []);
-    }
-    cachedPollOptionsByPost.get(opt.post_id).push(opt);
-  });
-
-  (votesRes.data || []).forEach((vote) => {
-    if (!cachedPollVotesByPost.has(vote.post_id)) {
-      cachedPollVotesByPost.set(vote.post_id, []);
-    }
-    cachedPollVotesByPost.get(vote.post_id).push(vote);
-  });
-}
-
-function renderPollHtml(post) {
-  const options = cachedPollOptionsByPost.get(post.id) || [];
-  if (options.length < 2) return '';
-
-  const votes = cachedPollVotesByPost.get(post.id) || [];
-  const totalVotes = votes.length;
-  const myVote = votes.find((v) => v.user_id === appState.profile?.id);
-  const showVotersBtn = canViewPollVoters(post);
-  const conf = getPollConfidentiality(post);
-  const confLabel = conf === 'anonymous' ? 'Anonymous poll' : conf === 'cr_only' ? 'CR-only voters' : 'Authority voters';
-
-  const countByOption = new Map();
-  votes.forEach((v) => {
-    countByOption.set(v.option_id, (countByOption.get(v.option_id) || 0) + 1);
-  });
-
-  return `
-    <div class="poll-card-block" data-poll-block="${post.id}">
-      ${options
-        .map((opt) => {
-          const count = countByOption.get(opt.id) || 0;
-          const pct = totalVotes > 0 ? Math.round((count / totalVotes) * 100) : 0;
-          const selected = myVote?.option_id === opt.id;
-          return `
-            <button
-              type="button"
-              class="poll-option-btn ${selected ? 'selected' : ''}"
-              data-poll-post="${post.id}"
-              data-poll-option="${opt.id}"
-            >
-              <span class="poll-option-fill" style="width: ${pct}%;"></span>
-              <span class="poll-option-content">
-                <span>${selected ? '✓ ' : ''}${escapeHtml(opt.option_text)}</span>
-                <span class="poll-option-stats">${pct}% (${count})</span>
-              </span>
-            </button>
-          `;
-        })
-        .join('')}
-      <div class="poll-footer-meta">
-        <span>${totalVotes} vote${totalVotes === 1 ? '' : 's'} · ${escapeHtml(confLabel)}${myVote ? ' · Tap to change' : ''}</span>
-        ${
-          showVotersBtn
-            ? `<button type="button" class="btn-link-subtle" data-view-voters="${post.id}">View Voters</button>`
-            : ''
-        }
-      </div>
-    </div>
-  `;
-}
-
-async function handleCastPollVote(postId, optionId) {
-  if (!supabase || !appState.profile) return;
-  const existingVotes = cachedPollVotesByPost.get(postId) || [];
-  const myVote = existingVotes.find((v) => v.user_id === appState.profile.id);
-
-  if (myVote && myVote.option_id === optionId) return;
-
-  setLoading(true);
-  try {
-    if (myVote) {
-      const { error } = await supabase
-        .from('poll_votes')
-        .update({ option_id: optionId })
-        .eq('id', myVote.id);
-      if (error) throw error;
-      showToast('Vote updated!', 'success');
-    } else {
-      const { error } = await supabase.from('poll_votes').insert({
-        post_id: postId,
-        option_id: optionId,
-        user_id: appState.profile.id
-      });
-      if (error) throw error;
-      showToast('Vote recorded!', 'success');
-    }
-
-    await loadPollsForPosts(cachedPosts.map((p) => p.id));
-
-    const feedList = document.getElementById('feed-list');
-    if (feedList && cachedPosts.length) {
-      feedList.innerHTML = cachedPosts.map(renderPostCardHtml).join('');
-      bindPostCardActions(feedList, cachedPosts);
-    }
-    if (appState.activeTab === 'search') {
-      renderSearchResults();
-    }
-  } catch (err) {
-    showToast(err.message || 'Could not submit vote.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
-
-async function openPollVotersModal(postId) {
-  if (!supabase) return;
-  const post = cachedPosts.find((p) => p.id === postId);
-  if (!post || !canViewPollVoters(post)) {
-    showToast('Voter details are restricted for this poll.', 'error');
-    return;
-  }
-  const options = cachedPollOptionsByPost.get(postId) || [];
-  if (!post || !options.length) return;
-
-  const titleEl = document.getElementById('voters-modal-title');
-  const summaryEl = document.getElementById('voters-modal-summary');
-  const bodyEl = document.getElementById('voters-modal-body');
-
-  if (titleEl) titleEl.textContent = post.title;
-  if (summaryEl) summaryEl.textContent = 'Loading voter breakdown...';
-  if (bodyEl) bodyEl.innerHTML = '';
-  openModal('modal-voters');
-
-  setLoading(true);
-  try {
-    const [votesRes, profilesMap] = await Promise.all([
-      supabase.from('poll_votes').select('*').eq('post_id', postId),
-      loadProfilesCache(true)
-    ]);
-
-    if (votesRes.error) throw votesRes.error;
-
-    const votes = votesRes.data || [];
-    const postBatchCode = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
-
-    const approvedStudents = Object.values(profilesMap)
-      .filter((p) => p.is_approved && (postBatchCode === 'ALL' || p.batch_id === post.batch_id))
-      .sort((a, b) => {
-        const cmp = String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, {
-          numeric: true,
-          sensitivity: 'base'
-        });
-        return cmp !== 0 ? cmp : String(a.full_name || '').localeCompare(String(b.full_name || ''));
-      });
-
-    const votedUserIds = new Set(votes.map((v) => v.user_id));
-    const notVoted = approvedStudents.filter((s) => !votedUserIds.has(s.id));
-
-    if (summaryEl) {
-      summaryEl.textContent = `${votes.length} voted · ${notVoted.length} not voted (${postBatchCode})`;
-    }
-
-    const optionCards = options
-      .map((opt) => {
-        const optVotes = votes.filter((v) => v.option_id === opt.id);
-        return `
-          <div class="voters-group-card">
-            <div class="voters-group-title">
-              <span>${escapeHtml(opt.option_text)}</span>
-              <span class="pill-badge pill-accent">${optVotes.length}</span>
-            </div>
-            ${
-              optVotes.length
-                ? optVotes
-                    .map((v) => {
-                      const u = profilesMap[v.user_id];
-                      const batch = u?.batch || appState.batchesById[u?.batch_id] || '—';
-                      return `
-                        <div class="voters-row">
-                          <span>Roll ${escapeHtml(u?.roll_no || '—')} · ${escapeHtml(u?.full_name || 'Unknown')}</span>
-                          <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
-                        </div>
-                      `;
-                    })
-                    .join('')
-                : `<div class="muted-text">No votes for this option yet.</div>`
-            }
-          </div>
-        `;
-      })
-      .join('');
-
-    const notVotedCard = `
-      <div class="voters-group-card">
-        <div class="voters-group-title">
-          <span>Not Voted Yet</span>
-          <span class="pill-badge pill-deadline">${notVoted.length}</span>
-        </div>
-        ${
-          notVoted.length
-            ? notVoted
-                .map((s) => {
-                  const batch = s.batch || appState.batchesById[s.batch_id] || '—';
-                  return `
-                    <div class="voters-row">
-                      <span>Roll ${escapeHtml(s.roll_no)} · ${escapeHtml(s.full_name)}</span>
-                      <span class="pill-badge pill-batch">${escapeHtml(batch)}</span>
-                    </div>
-                  `;
-                })
-                .join('')
-            : `<div class="muted-text">Everyone in ${escapeHtml(postBatchCode)} has voted!</div>`
-        }
-      </div>
-    `;
-
-    if (bodyEl) bodyEl.innerHTML = optionCards + notVotedCard;
-  } catch (err) {
-    showToast(err.message || 'Failed to load voters.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
-
 /* ==================== POST INTERACTIONS, COMMENTS & MODERATION ==================== */
 
 const VERIFIED_BADGE_SVG = `
@@ -1664,38 +1374,37 @@ const VERIFIED_BADGE_SVG = `
   </svg>
 `;
 
-async function loadPostInteractions(postIds) {
+export async function loadPostInteractions(postIds) {
   cachedLikesByPost = new Map();
   cachedCommentsCountByPost = new Map();
   cachedAcksByPost = new Map();
   mySavedPostIds = new Set();
 
-  if (!postIds.length || !appState.profile) return;
+  const intPostIds = (postIds || []).map((id) => Number(id)).filter((n) => !Number.isNaN(n));
+  if (!intPostIds.length || !appState.profile) return;
 
-  const [likesRes, commentsRes, acksRes, savedRes] = await Promise.all([
-    supabase.from('post_likes').select('*').in('post_id', postIds),
-    supabase.from('post_comments').select('*').in('post_id', postIds),
-    supabase.from('post_acknowledgements').select('*').in('post_id', postIds),
+  const [reactionsRes, commentsRes, savedRes] = await Promise.all([
+    supabase.from('post_reactions').select('*').in('post_id', intPostIds),
+    supabase.from('post_comments').select('*').in('post_id', intPostIds),
     supabase.from('saved_posts').select('*').eq('user_id', appState.profile.id)
   ]);
 
-  if (likesRes.error) throw likesRes.error;
+  if (reactionsRes.error) throw reactionsRes.error;
   if (commentsRes.error) throw commentsRes.error;
-  if (acksRes.error) throw acksRes.error;
   if (savedRes.error) throw savedRes.error;
 
-  (likesRes.data || []).forEach((row) => {
-    if (!cachedLikesByPost.has(row.post_id)) cachedLikesByPost.set(row.post_id, []);
-    cachedLikesByPost.get(row.post_id).push(row);
+  (reactionsRes.data || []).forEach((row) => {
+    if (row.reaction_type === 'ack') {
+      if (!cachedAcksByPost.has(row.post_id)) cachedAcksByPost.set(row.post_id, []);
+      cachedAcksByPost.get(row.post_id).push(row);
+    } else {
+      if (!cachedLikesByPost.has(row.post_id)) cachedLikesByPost.set(row.post_id, []);
+      cachedLikesByPost.get(row.post_id).push(row);
+    }
   });
 
   (commentsRes.data || []).forEach((row) => {
     cachedCommentsCountByPost.set(row.post_id, (cachedCommentsCountByPost.get(row.post_id) || 0) + 1);
-  });
-
-  (acksRes.data || []).forEach((row) => {
-    if (!cachedAcksByPost.has(row.post_id)) cachedAcksByPost.set(row.post_id, []);
-    cachedAcksByPost.get(row.post_id).push(row);
   });
 
   (savedRes.data || []).forEach((row) => {
@@ -1723,26 +1432,28 @@ function rerenderVisiblePostContainers() {
 
 async function togglePostLike(postId) {
   if (!supabase || !appState.profile) return;
-  const likes = cachedLikesByPost.get(postId) || [];
+  const intPostId = Number(postId);
+  const likes = cachedLikesByPost.get(intPostId) || [];
   const existing = likes.find((l) => l.user_id === appState.profile.id);
 
   try {
     if (existing) {
       const { error } = await supabase
-        .from('post_likes')
+        .from('post_reactions')
         .delete()
-        .eq('post_id', postId)
-        .eq('user_id', appState.profile.id);
+        .eq('post_id', intPostId)
+        .eq('user_id', appState.profile.id)
+        .eq('reaction_type', 'like');
       if (error) throw error;
-      cachedLikesByPost.set(postId, likes.filter((l) => l.user_id !== appState.profile.id));
+      cachedLikesByPost.set(intPostId, likes.filter((l) => l.user_id !== appState.profile.id));
     } else {
       const { data, error } = await supabase
-        .from('post_likes')
-        .insert({ post_id: postId, user_id: appState.profile.id })
+        .from('post_reactions')
+        .insert({ post_id: intPostId, user_id: appState.profile.id, reaction_type: 'like' })
         .select('*')
         .single();
       if (error) throw error;
-      cachedLikesByPost.set(postId, [...likes, data]);
+      cachedLikesByPost.set(intPostId, [...likes, data]);
     }
     rerenderVisiblePostContainers();
   } catch (err) {
@@ -1752,27 +1463,29 @@ async function togglePostLike(postId) {
 
 async function togglePostAcknowledgement(postId) {
   if (!supabase || !appState.profile) return;
-  const acks = cachedAcksByPost.get(postId) || [];
+  const intPostId = Number(postId);
+  const acks = cachedAcksByPost.get(intPostId) || [];
   const existing = acks.find((a) => a.user_id === appState.profile.id);
 
   try {
     if (existing) {
       const { error } = await supabase
-        .from('post_acknowledgements')
+        .from('post_reactions')
         .delete()
-        .eq('post_id', postId)
-        .eq('user_id', appState.profile.id);
+        .eq('post_id', intPostId)
+        .eq('user_id', appState.profile.id)
+        .eq('reaction_type', 'ack');
       if (error) throw error;
-      cachedAcksByPost.set(postId, acks.filter((a) => a.user_id !== appState.profile.id));
+      cachedAcksByPost.set(intPostId, acks.filter((a) => a.user_id !== appState.profile.id));
       showToast('Acknowledgement removed.', 'info');
     } else {
       const { data, error } = await supabase
-        .from('post_acknowledgements')
-        .insert({ post_id: postId, user_id: appState.profile.id })
+        .from('post_reactions')
+        .insert({ post_id: intPostId, user_id: appState.profile.id, reaction_type: 'ack' })
         .select('*')
         .single();
       if (error) throw error;
-      cachedAcksByPost.set(postId, [...acks, data]);
+      cachedAcksByPost.set(intPostId, [...acks, data]);
       showToast('Marked as Seen / Got It!', 'success');
     }
     rerenderVisiblePostContainers();
@@ -1857,14 +1570,20 @@ async function openLikesModal(postId) {
 
   setLoading(true);
   try {
+    const intPostId = Number(postId);
     const [likesRes, profilesMap] = await Promise.all([
-      supabase.from('post_likes').select('*').eq('post_id', postId).order('created_at', { ascending: false }),
+      supabase
+        .from('post_reactions')
+        .select('*')
+        .eq('post_id', intPostId)
+        .eq('reaction_type', 'like')
+        .order('created_at', { ascending: false }),
       loadProfilesCache(true)
     ]);
     if (likesRes.error) throw likesRes.error;
 
     const likes = likesRes.data || [];
-    cachedLikesByPost.set(postId, likes);
+    cachedLikesByPost.set(intPostId, likes);
     if (summaryEl) {
       summaryEl.textContent = `${likes.length} ${likes.length === 1 ? 'Sabhya liked' : 'Sabhyas liked'}`;
     }
@@ -1928,7 +1647,11 @@ async function openAcknowledgementsModal(postId) {
   setLoading(true);
   try {
     const [acksRes, profilesMap] = await Promise.all([
-      supabase.from('post_acknowledgements').select('*').eq('post_id', postId),
+      supabase
+        .from('post_reactions')
+        .select('*')
+        .eq('post_id', Number(postId))
+        .eq('reaction_type', 'ack'),
       loadProfilesCache(true)
     ]);
 
@@ -2326,7 +2049,7 @@ export async function loadSavedPostsInto(containerEl) {
 
     await attachProfiles(savedPosts);
     const savedIds = savedPosts.map((p) => p.id);
-    await Promise.all([loadPollsForPosts(savedIds), loadPostInteractions(savedIds)]);
+    await loadPostInteractions(savedIds);
 
     containerEl.innerHTML = savedPosts.map(renderPostCardHtml).join('');
     bindPostCardActions(containerEl, savedPosts);
@@ -2337,7 +2060,7 @@ export async function loadSavedPostsInto(containerEl) {
 
 /* ==================== NOTICE POST CARD RENDERER ==================== */
 
-function renderPostCardHtml(post) {
+export function renderPostCardHtml(post) {
   const identity = getAuthorDisplayIdentity(post.profiles, appState.appConfig);
   const authorName = identity.displayName;
   const isActiveAuth = identity.isVerified;
@@ -2389,13 +2112,13 @@ function renderPostCardHtml(post) {
 
   const renderWhitePosterPanel = ({ slideTitle, slideInstructionsHtml, slideCounterText = '' }) => `
     <div class="post-white-panel ${isCarousel ? 'poster-carousel-slide' : ''}">
-      <div class="white-poster-top-row">
-        <span class="subject-tag-pill" style="background:${subjectColors.bg};color:${subjectColors.text};">#${escapeHtml(subjectTag)}</span>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <span class="white-poster-batch-pill">${escapeHtml(batchPillLabel)}</span>
-          ${slideCounterText ? `<span class="white-poster-slide-counter">${escapeHtml(slideCounterText)}</span>` : ''}
-        </div>
-      </div>
+      ${
+        slideCounterText
+          ? `<div class="white-poster-top-row" style="justify-content:flex-end;">
+              <span class="white-poster-slide-counter">${escapeHtml(slideCounterText)}</span>
+            </div>`
+          : ''
+      }
       ${slideTitle ? `<div class="white-poster-title">${escapeHtml(slideTitle)}</div>` : ''}
       ${slideInstructionsHtml ? `<div class="white-poster-instructions">${slideInstructionsHtml}</div>` : ''}
       ${
@@ -2448,6 +2171,8 @@ function renderPostCardHtml(post) {
           </div>
         </div>
         <div class="post-badges-right">
+          <span class="subject-tag-pill" style="background:${subjectColors.bg};color:${subjectColors.text};">#${escapeHtml(subjectTag)}</span>
+          <span class="pill-badge pill-batch">${escapeHtml(batchPillLabel)}</span>
           ${
             post.deadline_at && new Date(post.deadline_at).getTime() >= Date.now()
               ? `<span class="pill-badge pill-deadline">${escapeHtml(formatCountdown(post.deadline_at))}</span>`
@@ -2531,8 +2256,6 @@ function renderPostCardHtml(post) {
             : ''
         }
 
-        ${renderPollHtml(post)}
-
         ${
           driveUrl
             ? `<div style="margin-top: 6px; margin-bottom: 4px;">
@@ -2559,7 +2282,8 @@ function renderPostCardHtml(post) {
   `;
 }
 
-function bindPostCardActions(containerEl, postsSource) {
+export function bindPostCardActions(containerEl, postsSource = cachedPosts) {
+  if (!containerEl) return;
   containerEl.querySelectorAll('[data-like-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
       togglePostLike(parsePostIdAttr(btn.dataset.likePost));
@@ -2600,18 +2324,6 @@ function bindPostCardActions(containerEl, postsSource) {
   containerEl.querySelectorAll('[data-save-post]').forEach((btn) => {
     btn.addEventListener('click', () => {
       toggleSavedPost(parsePostIdAttr(btn.dataset.savePost));
-    });
-  });
-
-  containerEl.querySelectorAll('[data-poll-post]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      handleCastPollVote(parsePostIdAttr(btn.dataset.pollPost), String(btn.dataset.pollOption || ''));
-    });
-  });
-
-  containerEl.querySelectorAll('[data-view-voters]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openPollVotersModal(parsePostIdAttr(btn.dataset.viewVoters));
     });
   });
 
@@ -2758,10 +2470,7 @@ export async function loadHomeFeed() {
     const interactionPostIds = Array.from(
       new Set([...cachedStories.map((s) => s.id), ...cachedPosts.map((p) => p.id)])
     );
-    await Promise.all([
-      loadPollsForPosts(cachedPosts.map((p) => p.id)),
-      loadPostInteractions(interactionPostIds)
-    ]);
+    await loadPostInteractions(interactionPostIds);
 
     renderStoriesBar();
     renderHomeTrackersSection();
@@ -3243,9 +2952,62 @@ async function openArchivedPostModal(postId) {
   openModal('modal-post-detail');
   if (!bodyEl) return;
 
-  await Promise.all([loadPollsForPosts([post.id]), loadPostInteractions([post.id])]);
+  await loadPostInteractions([post.id]);
   bodyEl.innerHTML = renderPostCardHtml(post);
   bindPostCardActions(bodyEl, [post]);
+}
+
+export function renderDesktopNotificationsDrawer(containerEl) {
+  if (!containerEl) return;
+  const myBatchId = appState.profile?.batch_id;
+  const items = [...cachedPosts]
+    .filter((p) => p.batch_id === null || p.batch_id === myBatchId)
+    .slice(0, 15);
+
+  if (!items.length) {
+    containerEl.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-state-title">All caught up</div>
+        <p>New notices and urgent 24h deadlines will appear here.</p>
+      </div>
+    `;
+    return;
+  }
+
+  containerEl.innerHTML = items
+    .map((post) => {
+      const identity = getAuthorDisplayIdentity(post.profiles, appState.appConfig);
+      const batchLabel = post.batch_id ? (appState.batchesById[post.batch_id] || 'Batch') : 'ALL';
+      const isUrgent =
+        post.deadline_at &&
+        new Date(post.deadline_at).getTime() > Date.now() &&
+        new Date(post.deadline_at).getTime() - Date.now() <= 24 * 60 * 60 * 1000;
+      return `
+        <button type="button" class="list-row-card" style="width:100%;text-align:left;cursor:pointer;" data-notif-post="${post.id}">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong style="font-size:13.5px;color:var(--text-primary);">${escapeHtml(post.title || 'Notice')}</strong>
+            ${isUrgent ? `<span class="pill-badge pill-deadline">24h Due</span>` : `<span class="pill-badge pill-batch">${escapeHtml(batchLabel)}</span>`}
+          </div>
+          <div class="muted-text" style="font-size:12px;margin-top:4px;">${escapeHtml(identity.displayName)} · #${escapeHtml(post.subject_tag || 'General')} · ${escapeHtml(formatRelativeAgo(post.created_at))}</div>
+        </button>
+      `;
+    })
+    .join('');
+
+  containerEl.querySelectorAll('[data-notif-post]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = cachedPosts.find((p) => String(p.id) === String(btn.dataset.notifPost));
+      if (!target) return;
+      const bodyEl = document.getElementById('post-detail-body');
+      const titleEl = document.getElementById('post-detail-title');
+      if (titleEl) titleEl.textContent = target.title || 'Notice';
+      openModal('modal-post-detail');
+      if (bodyEl) {
+        bodyEl.innerHTML = renderPostCardHtml(target);
+        bindPostCardActions(bodyEl, [target]);
+      }
+    });
+  });
 }
 
 function renderSearchResults() {
@@ -3580,7 +3342,6 @@ export function initFeedModule() {
       (p) => String(p.id) === String(targetId)
     );
     if (target) {
-      target._pollOptions = cachedPollOptionsByPost.get(target.id) || [];
       openCreateModal('post', target);
     }
   });

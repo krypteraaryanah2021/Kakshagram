@@ -33,18 +33,24 @@ import {
 } from './auth.js';
 import { openAdminModal, openTimetableModal } from './admin.js';
 import {
+  attachProfiles,
+  bindPostCardActions,
   getCachedPostsForSearch,
-  renderInboxInstantsBar,
+  loadPostInteractions,
   loadProfileHighlights,
   loadSavedPostsInto,
-  loadSavedReelsInto
+  loadSavedReelsInto,
+  renderInboxInstantsBar,
+  renderPostCardHtml
 } from './feed.js';
+import { renderNoticesAndResultsTab, renderProfileUserPostsGrid } from './profile_3tab_notices.js';
 
 let authorityTaskFilter = 'all';
 let inboxMode = 'authority'; // 'authority' | 'student'
 let selectedTtBatch = 'B1';
 let selectedTtDay = getDefaultWeekday();
-let profileSubTab = 'timetable'; // 'timetable' | 'saved'
+let profileSubTab = 'posts'; // 'posts' | 'notices' | 'saved'
+let showingProfileTimetable = false;
 let activeChatResourceTab = ''; // '' | 'faculty' | 'formats' | 'notes'
 let activeDrawerTab = 'timeline'; // 'timeline' | 'exam' | 'result'
 let cachedMyTasks = [];
@@ -132,36 +138,18 @@ function renderAuthorityDmList() {
   });
 }
 
-function renderDmChatMessages() {
-  const box = document.getElementById('dm-chat-messages');
-  const sendBtn = document.getElementById('btn-dm-send');
-  const input = document.getElementById('dm-chat-input');
-  if (!box || !activeDmRole) return;
-
-  const isOwnIncoming = isLevel2Unlocked() && appState.profile?.role === activeDmRole;
-  const readOnly = isViewingReadOnlySemester();
-  if (sendBtn) sendBtn.disabled = readOnly || isOwnIncoming;
-  if (input) {
-    input.disabled = readOnly || isOwnIncoming;
-    input.placeholder = isOwnIncoming
-      ? 'Viewing incoming student messages...'
-      : readOnly
-      ? 'Read-only archive semester'
-      : 'Message...';
-  }
-
+function buildDmMessagesHtml(isOwnIncoming) {
   if (isOwnIncoming) {
     if (!cachedAuthorityTasks.length) {
-      box.innerHTML = `
+      return `
         <div class="empty-state">
           <div class="empty-state-title">No incoming student messages</div>
           <p>Messages sent by students to ${escapeHtml(activeDmRole)} will appear here.</p>
         </div>
       `;
-      return;
     }
 
-    box.innerHTML = cachedAuthorityTasks
+    return cachedAuthorityTasks
       .slice()
       .reverse()
       .map((task) => {
@@ -192,45 +180,106 @@ function renderDmChatMessages() {
         `;
       })
       .join('');
+  }
 
+  const thread = cachedMyTasks
+    .filter((t) => t.target_role === activeDmRole)
+    .slice()
+    .reverse();
+
+  if (!thread.length) {
+    return `
+      <div class="empty-state">
+        <div class="empty-state-title">Start a 1-on-1 chat with ${escapeHtml(activeDmRole)}</div>
+        <p>Type your question or issue in the Message... box below.</p>
+      </div>
+    `;
+  }
+
+  return thread
+    .map(
+      (task) => `
+      <div class="dm-msg-bubble">
+        <div class="task-top" style="margin-bottom:4px;">
+          <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
+          <span class="post-subline">${escapeHtml(formatTimeAgo(task.created_at))}</span>
+        </div>
+        <p class="task-problem" style="margin-bottom:0;">${escapeHtml(task.problem_text)}</p>
+      </div>
+    `
+    )
+    .join('');
+}
+
+function renderDmChatMessagesInto(box, sendBtn, input) {
+  if (!box || !activeDmRole) return;
+
+  const isOwnIncoming = isLevel2Unlocked() && appState.profile?.role === activeDmRole;
+  const readOnly = isViewingReadOnlySemester();
+  if (sendBtn) sendBtn.disabled = readOnly || isOwnIncoming;
+  if (input) {
+    input.disabled = readOnly || isOwnIncoming;
+    input.placeholder = isOwnIncoming
+      ? 'Viewing incoming student messages...'
+      : readOnly
+      ? 'Read-only archive semester'
+      : 'Message...';
+  }
+
+  box.innerHTML = buildDmMessagesHtml(isOwnIncoming);
+  if (isOwnIncoming) {
     box.querySelectorAll('[data-dm-status]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         await updateTaskStatus(Number(btn.dataset.id), btn.dataset.dmStatus);
         renderDmChatMessages();
       });
     });
-  } else {
-    const thread = cachedMyTasks
-      .filter((t) => t.target_role === activeDmRole)
-      .slice()
-      .reverse();
-
-    if (!thread.length) {
-      box.innerHTML = `
-        <div class="empty-state">
-          <div class="empty-state-title">Start a 1-on-1 chat with ${escapeHtml(activeDmRole)}</div>
-          <p>Type your question or issue in the Message... box below.</p>
-        </div>
-      `;
-      return;
-    }
-
-    box.innerHTML = thread
-      .map(
-        (task) => `
-        <div class="dm-msg-bubble">
-          <div class="task-top" style="margin-bottom:4px;">
-            <span class="status-pill status-${escapeHtml(task.status)}">${escapeHtml(formatBucketStatusLabel(task.status))}</span>
-            <span class="post-subline">${escapeHtml(formatTimeAgo(task.created_at))}</span>
-          </div>
-          <p class="task-problem" style="margin-bottom:0;">${escapeHtml(task.problem_text)}</p>
-        </div>
-      `
-      )
-      .join('');
   }
-
   box.scrollTop = box.scrollHeight;
+}
+
+function renderDmChatMessages() {
+  renderDmChatMessagesInto(
+    document.getElementById('dm-chat-messages'),
+    document.getElementById('btn-dm-send'),
+    document.getElementById('dm-chat-input')
+  );
+
+  const desktopBox = document.getElementById('kg-dm-chat-messages');
+  if (desktopBox) {
+    renderDmChatMessagesInto(
+      desktopBox,
+      document.getElementById('btn-kg-dm-send'),
+      document.getElementById('kg-dm-chat-input')
+    );
+  }
+}
+
+function renderDesktopDmThreadPane(targetRole, repName, repAvatar) {
+  const pane = document.getElementById('kg-inbox-thread-pane');
+  if (!pane) return;
+
+  pane.innerHTML = `
+    <div style="display:flex;flex-direction:column;height:100%;min-height:480px;">
+      <div class="dm-chat-header" style="padding:16px 20px;border-bottom:1px solid #262626;">
+        <div class="dm-avatar" style="width:40px;height:40px;">
+          ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repName)}" referrerpolicy="no-referrer" />` : escapeHtml(targetRole)}
+        </div>
+        <div class="dm-header-meta">
+          <strong style="font-size:15px;">${escapeHtml(repName)}</strong>
+          <span class="post-subline">${escapeHtml(getAuthorityChatDescriptor(targetRole))}</span>
+        </div>
+      </div>
+      <div id="kg-dm-chat-messages" class="dm-messages-list" style="flex:1;padding:18px 20px;max-height:none;"></div>
+      <form id="form-kg-dm-chat" class="comment-input-row" style="padding:14px 20px;border-top:1px solid #262626;">
+        <input id="kg-dm-chat-input" type="text" required minlength="2" maxlength="500" placeholder="Message..." autocomplete="off" />
+        <button id="btn-kg-dm-send" type="submit" class="btn btn-primary btn-sm">Send</button>
+      </form>
+    </div>
+  `;
+
+  document.getElementById('form-kg-dm-chat')?.addEventListener('submit', handleDmChatSubmit);
+  renderDmChatMessages();
 }
 
 function openDmChatModal(targetRole) {
@@ -238,6 +287,15 @@ function openDmChatModal(targetRole) {
   const rep = findRepresentativeProfileForRole(targetRole);
   const repName = rep?.full_name || getAuthorityChatDescriptor(targetRole);
   const repAvatar = getAuthorAvatarUrl(rep);
+
+  document.querySelectorAll('#inbox-dm-list [data-open-dm]').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.dataset.openDm === targetRole);
+  });
+
+  if (window.innerWidth >= 1024 && document.getElementById('kg-inbox-thread-pane')) {
+    renderDesktopDmThreadPane(targetRole, repName, repAvatar);
+    return;
+  }
 
   const avatarEl = document.getElementById('dm-chat-avatar');
   const nameEl = document.getElementById('dm-chat-name');
@@ -595,7 +653,10 @@ export async function loadInboxTab() {
     }
 
     renderAuthorityDmList();
-    if (activeDmRole && !document.getElementById('modal-dm-chat')?.classList.contains('hidden')) {
+    if (
+      activeDmRole &&
+      (!document.getElementById('modal-dm-chat')?.classList.contains('hidden') || window.innerWidth >= 1024)
+    ) {
       renderDmChatMessages();
     }
   } catch (err) {
@@ -611,7 +672,11 @@ async function handleDmChatSubmit(event) {
     return;
   }
 
-  const input = document.getElementById('dm-chat-input');
+  const formEl = event.target;
+  const input =
+    formEl?.querySelector('#kg-dm-chat-input') ||
+    formEl?.querySelector('#dm-chat-input') ||
+    document.getElementById('dm-chat-input');
   const problemText = (input?.value || '').trim();
 
   if (problemText.length < 2) {
@@ -765,18 +830,22 @@ function renderProfileCard() {
         </div>
         <div class="muted-text" style="margin-top: 3px; font-size: 12.5px; word-break: break-all;">${escapeHtml(profile.email)}</div>
 
-        <div class="profile-stats-3col">
+        <div class="profile-stats-2x2">
           <div class="profile-stat-mini">
             <span class="profile-stat-label">Roll No</span>
-            <span class="profile-stat-val">${escapeHtml(profile.roll_no)}</span>
-          </div>
-          <div class="profile-stat-mini">
-            <span class="profile-stat-label">PRN</span>
-            <span class="profile-stat-val">${escapeHtml(profile.prn)}</span>
+            <span class="profile-stat-val">${escapeHtml(profile.roll_no || '—')}</span>
           </div>
           <div class="profile-stat-mini">
             <span class="profile-stat-label">Batch</span>
             <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
+          </div>
+          <div class="profile-stat-mini">
+            <span class="profile-stat-label">Mobile No</span>
+            <span class="profile-stat-val">${escapeHtml(profile.mobile_no || profile.mobile || '—')}</span>
+          </div>
+          <div class="profile-stat-mini">
+            <span class="profile-stat-label">PRN</span>
+            <span class="profile-stat-val">${escapeHtml(profile.prn || '—')}</span>
           </div>
         </div>
       </div>
@@ -908,147 +977,6 @@ async function loadSavedSection() {
   ]);
 }
 
-function downloadCsvFile(filename, headers, rows) {
-  const csvEscape = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [
-    headers.map(csvEscape).join(','),
-    ...rows.map((r) => r.map(csvEscape).join(','))
-  ];
-  const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-async function handleExportDirectoryCsv() {
-  if (!supabase) return;
-  if (!isLevel2Unlocked()) {
-    showToast('Student directory export is restricted to Amātya and Mūla-Tantra.', 'error');
-    return;
-  }
-  setLoading(true);
-  try {
-    const profilesMap = await loadProfilesCache(true);
-    const approved = Object.values(profilesMap)
-      .filter((p) => p.is_approved)
-      .sort((a, b) => String(a.roll_no || '').localeCompare(String(b.roll_no || ''), undefined, { numeric: true }));
-
-    const rows = approved.map((p) => [
-      p.full_name || '',
-      p.email || '',
-      p.roll_no || '',
-      p.prn || '',
-      appState.batchesById[p.batch_id] || p.batch || '',
-      p.mobile_no || p.mobile || '',
-      p.personal_email || '',
-      p.temp_address || '',
-      p.perm_address || '',
-      p.emergency_contact || ''
-    ]);
-    downloadCsvFile(
-      'kakshagram-student-directory.csv',
-      ['Name', 'College Email', 'Roll No', 'PRN', 'Batch', 'Mobile Number', 'Personal Email', 'Temporary Address', 'Permanent Address', 'Emergency Contact'],
-      rows
-    );
-    showToast(`Exported ${rows.length} student records.`, 'success');
-  } catch (err) {
-    showToast(err.message || 'Could not export directory CSV.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
-
-async function handleExportPollsCsv() {
-  if (!supabase) return;
-  setLoading(true);
-  try {
-    const [postsRes, optsRes, votesRes, profilesMap] = await Promise.all([
-      supabase.from('posts').select('*').eq('is_archived', false).order('created_at', { ascending: false }),
-      supabase.from('poll_options').select('*').order('position', { ascending: true }),
-      supabase.from('poll_votes').select('*'),
-      loadProfilesCache(true)
-    ]);
-    if (postsRes.error) throw postsRes.error;
-    if (optsRes.error) throw optsRes.error;
-    if (votesRes.error) throw votesRes.error;
-
-    const optsByPost = {};
-    (optsRes.data || []).forEach((o) => {
-      if (!optsByPost[o.post_id]) optsByPost[o.post_id] = [];
-      optsByPost[o.post_id].push(o);
-    });
-
-    const votesByOpt = {};
-    const totalByPost = {};
-    (votesRes.data || []).forEach((v) => {
-      if (!votesByOpt[v.option_id]) votesByOpt[v.option_id] = [];
-      votesByOpt[v.option_id].push(v);
-      totalByPost[v.post_id] = (totalByPost[v.post_id] || 0) + 1;
-    });
-
-    const rows = [];
-    (postsRes.data || []).forEach((post) => {
-      const opts = optsByPost[post.id] || [];
-      if (!opts.length) return;
-      const conf =
-        post.poll_options && !Array.isArray(post.poll_options)
-          ? post.poll_options.confidentiality || 'authorities'
-          : 'authorities';
-      const canSeeVoters =
-        conf === 'authorities'
-          ? isLevel2Unlocked()
-          : conf === 'cr_only'
-          ? isLevel3Unlocked()
-          : false;
-      const total = totalByPost[post.id] || 0;
-
-      opts.forEach((opt) => {
-        const optVotes = votesByOpt[opt.id] || [];
-        const pct = total > 0 ? Math.round((optVotes.length / total) * 100) : 0;
-        const voterNames = canSeeVoters
-          ? optVotes
-              .map((v) => {
-                const prof = profilesMap[v.user_id];
-                return prof ? `${prof.full_name} (${prof.roll_no || ''})` : v.user_id;
-              })
-              .join('; ')
-          : conf === 'anonymous'
-          ? 'Anonymous'
-          : 'Restricted';
-        rows.push([
-          post.title || post.body || `Poll #${post.id}`,
-          opt.option_text,
-          optVotes.length,
-          `${pct}%`,
-          conf,
-          voterNames
-        ]);
-      });
-    });
-
-    if (!rows.length) {
-      showToast('No active polls found to export.', 'info');
-      return;
-    }
-
-    downloadCsvFile(
-      'kakshagram-poll-results.csv',
-      ['Poll Question', 'Option', 'Votes', 'Percentage', 'Confidentiality', 'Voters'],
-      rows
-    );
-    showToast('Poll results CSV downloaded!', 'success');
-  } catch (err) {
-    showToast(err.message || 'Could not export poll results.', 'error');
-  } finally {
-    setLoading(false);
-  }
-}
-
 function inferSemesterDocCategory(doc) {
   if (doc?.category === 'exam') return 'exam';
   if (doc?.category === 'timeline') return 'timeline';
@@ -1147,93 +1075,6 @@ function renderSemesterDocCategoryList(category, listElId, toggleBtnId, formElId
   }
 }
 
-async function renderDrawerPollResults() {
-  const listEl = document.getElementById('drawer-poll-results-list');
-  if (!listEl || !supabase) return;
-
-  try {
-    const activeSem = getViewingSemesterLabel();
-    const [postsRes, optsRes, votesRes, profilesMap] = await Promise.all([
-      supabase.from('posts').select('*').eq('is_archived', false).order('created_at', { ascending: false }),
-      supabase.from('poll_options').select('*').order('position', { ascending: true }),
-      supabase.from('poll_votes').select('*'),
-      loadProfilesCache()
-    ]);
-
-    if (postsRes.error || optsRes.error || votesRes.error) return;
-
-    const optsByPost = {};
-    (optsRes.data || []).forEach((o) => {
-      if (!optsByPost[o.post_id]) optsByPost[o.post_id] = [];
-      optsByPost[o.post_id].push(o);
-    });
-    const votesByOpt = {};
-    const totalByPost = {};
-    (votesRes.data || []).forEach((v) => {
-      if (!votesByOpt[v.option_id]) votesByOpt[v.option_id] = [];
-      votesByOpt[v.option_id].push(v);
-      totalByPost[v.post_id] = (totalByPost[v.post_id] || 0) + 1;
-    });
-
-    const pollPosts = (postsRes.data || []).filter(
-      (p) => (optsByPost[p.id] || []).length > 0 && (!p.semester || p.semester === activeSem)
-    );
-
-    if (!pollPosts.length) {
-      listEl.innerHTML = `<div class="muted-text" style="font-size:12px;">No active poll results for ${escapeHtml(activeSem)}.</div>`;
-      return;
-    }
-
-    listEl.innerHTML = pollPosts
-      .map((post) => {
-        const opts = optsByPost[post.id] || [];
-        const total = totalByPost[post.id] || 0;
-        const conf =
-          post.poll_options && !Array.isArray(post.poll_options)
-            ? post.poll_options.confidentiality || 'authorities'
-            : 'authorities';
-        const showVoters =
-          conf === 'authorities'
-            ? isLevel2Unlocked()
-            : conf === 'cr_only'
-            ? isLevel3Unlocked()
-            : false;
-
-        return `
-          <div class="voters-group-card">
-            <div class="voters-group-title">
-              <span>${escapeHtml(post.title || 'Poll')}</span>
-              <span class="pill-badge pill-accent">${total} votes</span>
-            </div>
-            ${opts
-              .map((opt) => {
-                const optVotes = votesByOpt[opt.id] || [];
-                const pct = total > 0 ? Math.round((optVotes.length / total) * 100) : 0;
-                const voterChips = showVoters && optVotes.length
-                  ? `<div class="post-subline" style="margin-top:2px;">${optVotes
-                      .map((v) => escapeHtml(profilesMap[v.user_id]?.full_name || 'Student'))
-                      .join(', ')}</div>`
-                  : '';
-                return `
-                  <div class="voters-row" style="flex-direction:column; align-items:stretch;">
-                    <div style="display:flex; justify-content:space-between; gap:8px;">
-                      <span>${escapeHtml(opt.option_text)}</span>
-                      <strong>${optVotes.length} (${pct}%)</strong>
-                    </div>
-                    ${voterChips}
-                  </div>
-                `;
-              })
-              .join('')}
-          </div>
-        `;
-      })
-      .join('');
-  } catch {
-    // Non-fatal
-  }
-}
-
 function renderTestResultLinks() {
   const listEl = document.getElementById('test-result-links-list');
   const addToggleBtn = document.getElementById('btn-toggle-add-result-link');
@@ -1319,16 +1160,9 @@ function renderProfileDrawerContent() {
 
   updateProfileDrawerTabsUI();
 
-  // Directory CSV export strictly restricted to Amātya / Mūla-Tantra
-  const dirBox = document.getElementById('drawer-directory-export-box');
-  if (dirBox) dirBox.classList.toggle('hidden', !isLevel2Unlocked());
-
   renderSemesterDocCategoryList('timeline', 'drawer-timeline-list', 'btn-toggle-add-timeline-doc', 'form-add-timeline-doc');
   renderSemesterDocCategoryList('exam', 'drawer-exam-list', 'btn-toggle-add-exam-doc', 'form-add-exam-doc');
   renderTestResultLinks();
-  if (activeDrawerTab === 'result') {
-    renderDrawerPollResults();
-  }
 }
 
 async function openProfileMenuModal() {
@@ -1344,8 +1178,39 @@ async function openProfileMenuModal() {
 }
 
 export async function openProfileSavedTab() {
+  showingProfileTimetable = false;
   profileSubTab = 'saved';
   await switchTab('profile');
+}
+
+export async function openProfileTimetableSubView() {
+  showingProfileTimetable = true;
+  await switchTab('profile');
+}
+
+export async function openNotesFilterInInbox() {
+  activeChatResourceTab = 'notes';
+  await switchTab('inbox');
+  renderChatResourceResults();
+}
+
+async function loadActiveProfileSubPanel() {
+  if (showingProfileTimetable) {
+    await loadTimetable();
+    return;
+  }
+  if (profileSubTab === 'posts') {
+    await renderProfileUserPostsGrid(document.getElementById('profile-user-posts-grid'), {
+      renderPostCardHtml,
+      bindPostCardActions,
+      loadPostInteractions,
+      attachProfiles
+    });
+  } else if (profileSubTab === 'notices') {
+    await renderNoticesAndResultsTab(document.getElementById('profile-notices-list'));
+  } else {
+    await loadSavedSection();
+  }
 }
 
 export async function loadProfileTab() {
@@ -1363,7 +1228,6 @@ export async function loadProfileTab() {
   const tierPill = document.getElementById('profile-tier-pill');
   const eligible2 = isLevel2Eligible(appState.profile, appState.appConfig);
   const unlocked2 = isLevel2Unlocked();
-  const unlocked3 = isLevel3Unlocked();
 
   if (tier2Btn) {
     tier2Btn.classList.toggle('hidden', !eligible2);
@@ -1383,16 +1247,18 @@ export async function loadProfileTab() {
   updateProfileSubTabUI();
   await Promise.all([
     loadProfileHighlights(),
-    profileSubTab === 'saved' ? loadSavedSection() : loadTimetable()
+    loadActiveProfileSubPanel()
   ]);
 }
 
 function updateProfileSubTabUI() {
   document.querySelectorAll('#profile-sub-tabs [data-profile-tab]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.profileTab === profileSubTab);
+    btn.classList.toggle('active', !showingProfileTimetable && btn.dataset.profileTab === profileSubTab);
   });
-  document.getElementById('profile-timetable-panel')?.classList.toggle('hidden', profileSubTab !== 'timetable');
-  document.getElementById('profile-saved-panel')?.classList.toggle('hidden', profileSubTab !== 'saved');
+  document.getElementById('profile-posts-panel')?.classList.toggle('hidden', showingProfileTimetable || profileSubTab !== 'posts');
+  document.getElementById('profile-notices-panel')?.classList.toggle('hidden', showingProfileTimetable || profileSubTab !== 'notices');
+  document.getElementById('profile-saved-panel')?.classList.toggle('hidden', showingProfileTimetable || profileSubTab !== 'saved');
+  document.getElementById('profile-timetable-panel')?.classList.toggle('hidden', !showingProfileTimetable);
 }
 
 /* ==================== MODULE INIT ==================== */
@@ -1506,13 +1372,10 @@ export function initInboxAndProfileModule() {
 
   document.querySelectorAll('#profile-sub-tabs [data-profile-tab]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      profileSubTab = btn.dataset.profileTab;
+      showingProfileTimetable = false;
+      profileSubTab = btn.dataset.profileTab || 'posts';
       updateProfileSubTabUI();
-      if (profileSubTab === 'saved') {
-        await loadSavedSection();
-      } else {
-        await loadTimetable();
-      }
+      await loadActiveProfileSubPanel();
     });
   });
 
@@ -1576,9 +1439,6 @@ export function initInboxAndProfileModule() {
 
   wireDrawerDocForm('timeline', 'btn-toggle-add-timeline-doc', 'btn-cancel-timeline-doc', 'form-add-timeline-doc', 'timeline-doc-title', 'timeline-doc-url');
   wireDrawerDocForm('exam', 'btn-toggle-add-exam-doc', 'btn-cancel-exam-doc', 'form-add-exam-doc', 'exam-doc-title', 'exam-doc-url');
-
-  document.getElementById('btn-export-directory-csv')?.addEventListener('click', handleExportDirectoryCsv);
-  document.getElementById('btn-export-polls-csv')?.addEventListener('click', handleExportPollsCsv);
 
   document.getElementById('btn-toggle-add-result-link')?.addEventListener('click', () => {
     document.getElementById('form-add-result-link')?.classList.remove('hidden');

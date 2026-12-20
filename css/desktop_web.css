@@ -1,0 +1,626 @@
+/* ==========================================================================
+   Kakshagram — Responsive Desktop Web Shell (>= 1024px) & Shared 3-Tab UX
+   Mobile (< 1024px) preserves exact bottom-tab & top-header mobile UX.
+   ========================================================================== */
+
+/* Shared Pull-To-Refresh Indicator */
+.kg-ptr-indicator {
+  position: sticky;
+  top: 6px;
+  z-index: 30;
+  width: fit-content;
+  margin: 0 auto 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #121212;
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  color: #f59e0b;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+
+/* Shared 3-Line Notices & Results Cards */
+.notices-3line-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.notice-3line-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: #121212;
+  border: 1px solid #262626;
+  color: #f8fafc;
+  text-decoration: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.notice-3line-card:hover {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: #18181b;
+}
+
+.notice-3line-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice-3line-summary {
+  font-size: 12.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notice-3line-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f59e0b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Shared Profile 2x2 Grid */
+.profile-stats-2x2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Mobile (< 1024px): Hide ALL desktop-only Instagram-web containers */
+@media (max-width: 1023px) {
+  .kg-desktop-only,
+  .kg-sidebar,
+  .kg-right-rail,
+  .kg-floating-messages,
+  .kg-login-brand,
+  .kg-notif-drawer,
+  .kg-more-popover,
+  .kg-inbox-thread-pane,
+  .kg-desktop-dropzone {
+    display: none !important;
+  }
+}
+
+/* Desktop (>= 1024px): Dark Instagram-Web Responsive Layout */
+@media (min-width: 1024px) {
+  body {
+    background-color: #000000;
+    color: #f5f5f5;
+  }
+
+  .mobile-bottom-nav,
+  .mobile-top-header {
+    display: none !important;
+  }
+
+  .app-shell {
+    max-width: none;
+    width: 100%;
+    border-left: none;
+    border-right: none;
+    background-color: #000000;
+  }
+
+  /* ---- Split Login ---- */
+  #view-login.auth-view {
+    padding: 36px;
+    background: radial-gradient(circle at 20% 20%, rgba(245, 158, 11, 0.12), transparent 45%), #000000;
+  }
+
+  .kg-login-wrapper {
+    width: 100%;
+    max-width: 980px;
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    gap: 52px;
+    align-items: center;
+  }
+
+  .kg-login-brand {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 28px 16px;
+  }
+
+  .kg-login-brand-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    width: fit-content;
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.45);
+    color: #f59e0b;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .kg-login-brand h2 {
+    font-size: 38px;
+    font-weight: 800;
+    line-height: 1.15;
+    color: #ffffff;
+  }
+
+  .kg-login-brand p {
+    font-size: 15.5px;
+    line-height: 1.6;
+    color: #a3a3a3;
+    max-width: 460px;
+  }
+
+  .kg-login-features {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .kg-login-feature-pill {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: #121212;
+    border: 1px solid #262626;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #e5e5e5;
+  }
+
+  #view-login .auth-card {
+    background: #121212;
+    border: 1px solid #262626;
+  }
+
+  /* ---- Main Shell & Fixed Left Sidebar ---- */
+  .kg-main-shell {
+    min-height: 100dvh;
+    padding-left: 244px;
+    transition: padding-left 0.2s ease;
+    background: #000000;
+  }
+
+  .kg-main-shell.has-slim-nav {
+    padding-left: 72px;
+  }
+
+  .kg-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 244px;
+    padding: 24px 12px 18px;
+    background: #000000;
+    border-right: 1px solid #262626;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    z-index: 60;
+    transition: width 0.2s ease;
+  }
+
+  .kg-sidebar.is-slim {
+    width: 72px;
+    padding: 24px 10px 18px;
+    align-items: center;
+  }
+
+  .kg-sidebar-logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px 22px;
+    cursor: pointer;
+    color: #ffffff;
+  }
+
+  .kg-sidebar-logo .brand-wordmark {
+    font-size: 29px;
+    line-height: 1;
+  }
+
+  .kg-sidebar-logo-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    display: none;
+  }
+
+  .kg-sidebar.is-slim .kg-sidebar-logo {
+    justify-content: center;
+    padding: 8px 0 22px;
+  }
+
+  .kg-sidebar.is-slim .kg-sidebar-logo .brand-wordmark {
+    display: none;
+  }
+
+  .kg-sidebar.is-slim .kg-sidebar-logo-icon {
+    display: block;
+  }
+
+  .kg-sidebar-nav {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+  }
+
+  .kg-side-btn {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: 100%;
+    padding: 12px;
+    border-radius: 10px;
+    color: #f5f5f5;
+    font-size: 15px;
+    font-weight: 500;
+    background: transparent;
+    transition: background-color 0.15s ease, color 0.15s ease;
+    text-align: left;
+  }
+
+  .kg-side-btn:hover {
+    background: #121212;
+  }
+
+  .kg-side-btn.active {
+    font-weight: 800;
+    color: #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
+  }
+
+  .kg-side-btn svg,
+  .kg-side-avatar {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+
+  .kg-side-avatar {
+    border-radius: 999px;
+    overflow: hidden;
+    background: #262626;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 800;
+    border: 1.5px solid #404040;
+  }
+
+  .kg-side-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .kg-sidebar.is-slim .kg-side-btn {
+    justify-content: center;
+    padding: 12px 0;
+  }
+
+  .kg-sidebar.is-slim .kg-side-label {
+    display: none;
+  }
+
+  /* ---- Main Content Viewport ---- */
+  #main-content.main-content {
+    padding-bottom: 40px;
+    overflow-y: visible;
+  }
+
+  /* ---- Home Layout (630px center feed + 319px right rail) ---- */
+  #tab-home.tab-panel.active {
+    padding: 24px 28px 40px;
+  }
+
+  .kg-home-layout {
+    max-width: 1010px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 630px) 319px;
+    gap: 48px;
+    align-items: start;
+    justify-content: center;
+  }
+
+  .kg-home-center {
+    width: 100%;
+    max-width: 630px;
+  }
+
+  #tab-home .post-card {
+    border: 1px solid #262626;
+    border-radius: 12px;
+    margin-bottom: 20px;
+    background: #09090b;
+    overflow: hidden;
+  }
+
+  .kg-right-rail {
+    position: sticky;
+    top: 28px;
+    width: 319px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+  }
+
+  .kg-rail-card {
+    background: #121212;
+    border: 1px solid #262626;
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+
+  .kg-rail-user-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .kg-rail-user-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .kg-rail-list-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #a3a3a3;
+  }
+
+  .kg-nayaka-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+    border-top: 1px solid #1f1f23;
+  }
+
+  .kg-nayaka-row:first-child {
+    border-top: none;
+  }
+
+  /* ---- Messages / Inbox Split Pane (350px left + fluid right thread) ---- */
+  #tab-inbox.tab-panel.active {
+    height: 100dvh;
+    padding: 0;
+  }
+
+  .kg-inbox-layout {
+    display: grid;
+    grid-template-columns: 350px minmax(0, 1fr);
+    height: 100dvh;
+    background: #000000;
+  }
+
+  #tab-inbox .panel-pad {
+    height: 100%;
+    overflow-y: auto;
+    border-right: 1px solid #262626;
+    background: #050507;
+    padding: 18px 16px;
+  }
+
+  .kg-inbox-thread-pane {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    background: #000000;
+  }
+
+  .kg-inbox-thread-empty {
+    margin: auto;
+    text-align: center;
+    padding: 28px;
+    max-width: 360px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: #a3a3a3;
+  }
+
+  /* ---- Reels Centered 9:16 Stage ---- */
+  .kg-reels-stage {
+    min-height: 100dvh;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 20px 24px;
+    background: #000000;
+  }
+
+  #tab-reels .reels-top-bar {
+    position: fixed;
+    top: 14px;
+    left: 92px;
+    right: auto;
+    gap: 14px;
+    background: rgba(18, 18, 18, 0.88);
+    border: 1px solid #262626;
+    border-radius: 999px;
+    padding: 6px 14px;
+  }
+
+  #tab-reels .reels-container {
+    width: min(430px, calc(100dvh * 9 / 16));
+    height: calc(100dvh - 40px);
+    border: 1px solid #262626;
+    border-radius: 16px;
+    overflow-y: auto;
+  }
+
+  /* ---- Search / Explore Wrap ---- */
+  .kg-explore-wrap {
+    max-width: 935px;
+    margin: 0 auto;
+    padding: 28px 24px;
+  }
+
+  .kg-explore-wrap .explore-grid {
+    gap: 8px;
+  }
+
+  /* ---- Profile Wrap (max-width 935px) ---- */
+  .kg-profile-wrap {
+    max-width: 935px;
+    margin: 0 auto;
+    padding: 28px 24px 48px;
+  }
+
+  .kg-profile-wrap .profile-top-bar {
+    padding: 0 0 18px;
+    border-bottom: 1px solid #262626;
+    margin-bottom: 20px;
+  }
+
+  .kg-profile-wrap #saved-posts-sublist,
+  .kg-profile-wrap #profile-user-posts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  /* ---- Notifications Slide-Out Drawer (397px from slim rail) ---- */
+  .kg-notif-drawer {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 72px;
+    width: 397px;
+    background: #0a0a0c;
+    border-right: 1px solid #262626;
+    box-shadow: 16px 0 40px rgba(0, 0, 0, 0.72);
+    z-index: 55;
+    padding: 22px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    overflow-y: auto;
+  }
+
+  /* ---- More Popover ---- */
+  .kg-more-popover {
+    position: fixed;
+    left: 16px;
+    bottom: 74px;
+    width: 240px;
+    background: #1c1c20;
+    border: 1px solid #262626;
+    border-radius: 14px;
+    padding: 8px;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75);
+    z-index: 80;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .kg-more-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 10px;
+    color: #f5f5f5;
+    font-size: 13.5px;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .kg-more-item:hover {
+    background: #262626;
+  }
+
+  .kg-more-item.is-accent {
+    color: #f59e0b;
+  }
+
+  /* ---- Floating Bottom-Right Messages Pill ---- */
+  .kg-floating-messages {
+    position: fixed;
+    right: 26px;
+    bottom: 22px;
+    z-index: 50;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 18px;
+    border-radius: 999px;
+    background: #1c1c22;
+    border: 1px solid #262626;
+    color: #f8fafc;
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+    transition: transform 0.15s ease, border-color 0.15s ease;
+  }
+
+  .kg-floating-messages:hover {
+    transform: translateY(-2px);
+    border-color: rgba(245, 158, 11, 0.6);
+  }
+
+  /* ---- Centered Create Modal & Desktop Drag-and-Drop ---- */
+  #modal-create.modal-backdrop {
+    align-items: center;
+    justify-content: center;
+  }
+
+  .kg-create-modal {
+    max-width: 560px !important;
+    border-radius: 16px !important;
+    border: 1px solid #262626 !important;
+    background: #121212 !important;
+  }
+
+  .kg-desktop-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 18px 14px;
+    border-radius: 12px;
+    border: 1.5px dashed #3f3f46;
+    background: #09090b;
+    text-align: center;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .kg-desktop-dropzone.is-dragover {
+    border-color: #f59e0b;
+    background: rgba(245, 158, 11, 0.08);
+  }
+}
