@@ -1,10 +1,13 @@
 import {
   ALLOWED_EMAIL_DOMAIN,
   SHEET_WEBHOOK_URL,
+  WHATSAPP_COMMUNITY_URL,
   appState,
   closeModal,
   escapeHtml,
+  getAppearanceMode,
   getAuthorDisplayIdentity,
+  getIastRoleLabel,
   getInitials,
   getStoredAccessTier,
   hasAuthorityFlag,
@@ -18,11 +21,21 @@ import {
   loadNayakaPublicProfiles,
   openModal,
   sanitizeAvatarUrl,
+  setAppearanceMode,
   setLoading,
   setStoredAccessTier,
   showToast,
+  syncRoleThemeAttributes,
   supabase
 } from './config.js';
+import {
+  initReportProblemModal,
+  openDpLightbox,
+  openSettingsModal,
+  openSwitchAccountsModal,
+  openYourActivityModal,
+  refreshUnreadBadges
+} from './v2_features.js';
 import {
   initFeedModule,
   loadHomeFeed,
@@ -35,6 +48,7 @@ import {
   loadInboxTab,
   loadProfileTab,
   openNotesFilterInInbox,
+  openProfileDrawerAtTab,
   openProfileSavedTab,
   openProfileTimetableSubView
 } from './inbox.js';
@@ -325,7 +339,7 @@ function syncTierControlsVisibility() {
 
   if (tier2Btn) {
     tier2Btn.classList.toggle('hidden', !eligible2);
-    tier2Btn.title = unlocked2 ? 'Return to Sabhya View' : 'Amātya Access';
+    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Nāyakaḥ Access';
   }
 
   if (tierPill) {
@@ -342,34 +356,34 @@ function syncTierControlsVisibility() {
     searchEditFiltersBtn.classList.toggle('hidden', !unlocked3);
   }
 
-  const moreNayakaBtn = document.getElementById('btn-more-nayaka');
-  if (moreNayakaBtn) {
-    moreNayakaBtn.classList.toggle('hidden', !eligible2);
-    moreNayakaBtn.textContent = unlocked2 ? 'Lock Amātya (Sabhya View)' : 'Nāyaka-Maṇḍala';
-  }
-
   const moreCrBtn = document.getElementById('btn-more-cr-panel');
   if (moreCrBtn) {
-    moreCrBtn.classList.toggle('hidden', appState.profile?.role !== 'CR');
+    moreCrBtn.classList.toggle('hidden', !unlocked3);
   }
+
+  const modeLbl = document.getElementById('lbl-appearance-mode');
+  if (modeLbl) {
+    modeLbl.textContent = getAppearanceMode() === 'light' ? 'Light' : 'Dark';
+  }
+  syncRoleThemeAttributes();
 }
 
 export async function lockToLevel1() {
   setStoredAccessTier(1);
   await refreshAccessLevelUI();
-  showToast('Returned to Sabhya (Student) View.', 'info');
+  showToast('Returned to Student View.', 'info');
 }
 
 export function openTierUnlockModal(targetTier = 2) {
   if (!appState.profile) return;
 
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Amātya access is restricted to active CR, ACR, BR, or designated helpers.', 'error');
+    showToast('Nāyakaḥ access is restricted to active CR, ACR, or BR.', 'error');
     return;
   }
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Mūla-Tantra is restricted to CR.', 'error');
+    showToast('Kakṣānāyakaḥ access is restricted to CR.', 'error');
     return;
   }
 
@@ -379,17 +393,17 @@ export function openTierUnlockModal(targetTier = 2) {
 async function handleVerifiedSanskritGateUnlock(targetTier) {
   if (!appState.profile) return;
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Mūla-Tantra is restricted to CR.', 'error');
+    showToast('Kakṣānāyakaḥ access is restricted to CR.', 'error');
     return;
   }
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Your account is not eligible for Amātya access.', 'error');
+    showToast('Your account is not eligible for Nāyakaḥ access.', 'error');
     return;
   }
 
   setStoredAccessTier(targetTier);
   await refreshAccessLevelUI();
-  const tierName = targetTier === 3 ? 'Mūla-Tantra' : 'Amātya';
+  const tierName = targetTier === 3 ? 'Kakṣānāyakaḥ' : 'Nāyakaḥ';
   showToast(`${tierName} unlocked for this session.`, 'success');
 
   if (targetTier === 3) {
@@ -427,7 +441,7 @@ function renderHeaderActions() {
   `;
 
   rightContainer.innerHTML = `
-    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Upasthiti" aria-label="Upasthiti Attendance">
+    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Upasthitiḥ" aria-label="Open Upasthitiḥ">
       <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
       <span id="admin-pending-dot" class="badge-dot hidden"></span>
     </button>
@@ -508,8 +522,8 @@ async function renderDesktopRightRail() {
 
     <div class="kg-rail-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
-        <strong style="font-size:13px;color:#94a3b8;">Nāyaka-Maṇḍala</strong>
-        <button type="button" id="btn-rail-upasthiti" class="btn-link-subtle" style="color:#f59e0b;font-weight:700;font-size:12px;">Upasthiti</button>
+        <strong style="font-size:13px;color:var(--kg-text-secondary);">Nāyakamaṇḍalam</strong>
+        <button type="button" id="btn-rail-upasthiti" class="btn-link-subtle" style="color:var(--kg-royal-orange-text);font-weight:700;font-size:12px;">Upasthitiḥ</button>
       </div>
       ${
         reps.length
@@ -717,7 +731,7 @@ async function handleIncomingWebShare() {
   if (!isLevel2Unlocked()) {
     setPendingShareAfterUnlock(payload);
     openTierUnlockModal(2);
-    showToast('Unlock Amātya access to publish your shared document.', 'info');
+    showToast('Unlock Nāyakaḥ access to publish your shared document.', 'info');
     return;
   }
 
@@ -766,6 +780,7 @@ async function enterApprovedApp() {
   }
 
   await refreshPendingApprovalBadge();
+  await refreshUnreadBadges();
   checkAndPromptExtraOnboarding(appState.profile);
   await handleIncomingWebShare();
 }
@@ -779,10 +794,8 @@ function handlePrimaryCreateAction() {
     } else {
       showToast('Posting permission is disabled for your account.', 'info');
     }
-  } else if (isLevel2Eligible(appState.profile, appState.appConfig)) {
-    openTierUnlockModal(2);
   } else {
-    showToast('Only CR, ACR, or BR can create notices.', 'info');
+    showToast('Only Nāyakāḥ can post', 'info');
   }
 }
 
@@ -829,10 +842,15 @@ function bindGlobalListeners() {
 
   // Desktop Sidebar Navigation
   document.querySelectorAll('#kg-sidebar [data-kg-nav]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (event) => {
       const navKey = btn.dataset.kgNav;
-      if (navKey === 'create') {
-        handlePrimaryCreateAction();
+      if (navKey === 'create-menu') {
+        event.stopPropagation();
+        const pop = document.getElementById('kg-create-popover');
+        const opening = pop?.classList.contains('hidden');
+        document.getElementById('kg-more-popover')?.classList.add('hidden');
+        pop?.classList.toggle('hidden', !opening);
+        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
         return;
       }
       if (navKey === 'notifications') {
@@ -841,12 +859,20 @@ function bindGlobalListeners() {
         drawer?.classList.toggle('hidden', !opening);
         if (opening) {
           renderDesktopNotificationsDrawer(document.getElementById('kg-notif-list'));
+          const b = document.getElementById('badge-side-notifs');
+          if (b) b.classList.add('hidden');
         }
         syncDesktopShellState(appState.activeTab || 'home');
         return;
       }
       handleAppRoute(navKey, true);
     });
+  });
+
+  document.getElementById('btn-mobile-create')?.addEventListener('click', handlePrimaryCreateAction);
+  document.getElementById('btn-create-pop-post')?.addEventListener('click', () => {
+    document.getElementById('kg-create-popover')?.classList.add('hidden');
+    handlePrimaryCreateAction();
   });
 
   document.getElementById('btn-kg-close-notif')?.addEventListener('click', () => {
@@ -864,35 +890,77 @@ function bindGlobalListeners() {
     handleAppRoute('inbox', true);
   });
 
-  // Desktop More Popover
+  // Desktop More Popover (Exact 3 Sections)
   const moreBtn = document.getElementById('btn-kg-more');
   const morePopover = document.getElementById('kg-more-popover');
   moreBtn?.addEventListener('click', (event) => {
     event.stopPropagation();
+    document.getElementById('kg-create-popover')?.classList.add('hidden');
     const opening = morePopover?.classList.contains('hidden');
     morePopover?.classList.toggle('hidden', !opening);
     moreBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
   });
 
+  // Section 1: Class Hub
+  document.getElementById('btn-more-cr-ai')?.addEventListener('click', async () => {
+    morePopover?.classList.add('hidden');
+    const { openCrAiModal } = await import('./cr_ai.js');
+    await openCrAiModal();
+  });
+  document.getElementById('btn-more-timeline')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    openProfileDrawerAtTab('timeline');
+  });
+  document.getElementById('btn-more-exam')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    openProfileDrawerAtTab('exam');
+  });
+  document.getElementById('btn-more-results')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    openProfileDrawerAtTab('result');
+  });
+  document.getElementById('btn-more-whatsapp')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    window.open(WHATSAPP_COMMUNITY_URL, '_blank', 'noopener,noreferrer');
+  });
+
+  // Section 2: Account
   document.getElementById('btn-more-settings')?.addEventListener('click', () => {
     morePopover?.classList.add('hidden');
-    document.getElementById('btn-profile-menu')?.click();
+    openSettingsModal({
+      onOpenEditBio: () => {
+        handleAppRoute('profile', true);
+        setTimeout(() => document.getElementById('btn-edit-bio')?.click(), 180);
+      }
+    });
+  });
+  document.getElementById('btn-more-activity')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    openYourActivityModal();
   });
   document.getElementById('btn-more-saved')?.addEventListener('click', async () => {
     morePopover?.classList.add('hidden');
     await openProfileSavedTab();
   });
   document.getElementById('btn-more-appearance')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
-    showToast('Saffron-Dark Instagram Web theme is active.', 'info');
+    const next = getAppearanceMode() === 'light' ? 'dark' : 'light';
+    setAppearanceMode(next);
+    const lbl = document.getElementById('lbl-appearance-mode');
+    if (lbl) lbl.textContent = next === 'light' ? 'Light' : 'Dark';
+    showToast(`Switched to ${next === 'light' ? 'Light' : 'Dark'} mode.`, 'info');
   });
-  document.getElementById('btn-more-nayaka')?.addEventListener('click', () => {
+  document.getElementById('btn-more-report')?.addEventListener('click', () => {
     morePopover?.classList.add('hidden');
-    if (isLevel2Unlocked()) {
-      lockToLevel1();
-    } else {
-      openTierUnlockModal(2);
-    }
+    openModal('modal-report-problem');
+  });
+
+  // Section 3: Session
+  document.getElementById('btn-more-switch-accounts')?.addEventListener('click', () => {
+    morePopover?.classList.add('hidden');
+    openSwitchAccountsModal({
+      onLockToTier1: lockToLevel1,
+      onOpenGate: openTierUnlockModal
+    });
   });
   document.getElementById('btn-more-cr-panel')?.addEventListener('click', () => {
     morePopover?.classList.add('hidden');
@@ -907,6 +975,8 @@ function bindGlobalListeners() {
     handleLogout();
   });
 
+  initReportProblemModal();
+
   document.addEventListener('click', (event) => {
     if (morePopover && !morePopover.classList.contains('hidden')) {
       if (!event.target.closest('#kg-more-popover') && !event.target.closest('#btn-kg-more')) {
@@ -914,7 +984,16 @@ function bindGlobalListeners() {
         moreBtn?.setAttribute('aria-expanded', 'false');
       }
     }
+    const createPop = document.getElementById('kg-create-popover');
+    if (createPop && !createPop.classList.contains('hidden')) {
+      if (!event.target.closest('#kg-create-popover') && !event.target.closest('#btn-kg-create')) {
+        createPop.classList.add('hidden');
+        document.getElementById('btn-kg-create')?.setAttribute('aria-expanded', 'false');
+      }
+    }
   });
+
+  document.getElementById('kg-sidebar-logo')?.addEventListener('click', () => handleAppRoute('home', true));
 
   // Generic Modal Close Handlers
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
@@ -931,6 +1010,7 @@ function bindGlobalListeners() {
 }
 
 async function bootstrap() {
+  syncRoleThemeAttributes();
   registerServiceWorker();
   bindGlobalListeners();
   initFeedModule();

@@ -934,7 +934,7 @@ function renderViewerSlide() {
       }
     }
   } else {
-    // User-posted Announcement Story (CR / ACR / BR / Custom Amātya)
+    // User-posted Announcement Story (CR / ACR / BR / Custom Nāyakaḥ)
     mandalaFrameEl?.classList.remove('hidden');
     hlAddCardBtn?.classList.add('hidden');
     hlDeleteBtn?.classList.add('hidden');
@@ -1585,7 +1585,7 @@ async function openLikesModal(postId) {
     const likes = likesRes.data || [];
     cachedLikesByPost.set(intPostId, likes);
     if (summaryEl) {
-      summaryEl.textContent = `${likes.length} ${likes.length === 1 ? 'Sabhya liked' : 'Sabhyas liked'}`;
+      summaryEl.textContent = `${likes.length} ${likes.length === 1 ? 'like' : 'likes'}`;
     }
 
     if (!bodyEl) return;

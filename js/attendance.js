@@ -257,7 +257,7 @@ async function handleStudentSelfCheckin(sessionId, enteredCode) {
   }
 }
 
-/* ==================== AMĀTYA & MŪLA-TANTRA VIEW ==================== */
+/* ==================== NĀYAKĀḤ & KAKṢĀNĀYAKAḤ VIEW ==================== */
 
 async function upsertAttendanceRecord(sessionId, studentId, status, markedBySelf = false) {
   const payload = {
@@ -476,8 +476,8 @@ function renderAttendanceModalBody() {
   if (isAuthView) {
     if (subtitleEl) {
       subtitleEl.textContent = isLevel3Unlocked()
-        ? 'Mūla-Tantra · Manage & verify Upasthiti'
-        : 'Amātya · Create & verify batch roll-call';
+        ? 'Kakṣānāyakaḥ · Manage & verify Upasthitiḥ'
+        : 'Nāyakaḥ · Create & verify batch roll-call';
     }
     renderAuthoritySessionsList();
   } else {
@@ -550,7 +550,7 @@ export function initAttendanceModule() {
     event.preventDefault();
     if (!supabase || !appState.profile || !isLevel2Unlocked()) return;
     if (Boolean(appState.appConfig?.attendance_locked_by_cr) && !isLevel3Unlocked()) {
-      showToast('Upasthiti is currently locked by Mūla-Tantra.', 'error');
+      showToast('Upasthitiḥ is currently locked by Kakṣānāyakaḥ.', 'error');
       return;
     }
     if (!hasAuthorityFlag('can_attendance')) {
@@ -626,7 +626,7 @@ export function initAttendanceModule() {
 
   document.getElementById('btn-att-finalize')?.addEventListener('click', async () => {
     if (!activeRollCallSessionId || !supabase) return;
-    if (!window.confirm('Finalize this Upasthiti sheet? Amātya will no longer be able to edit it.')) return;
+    if (!window.confirm('Finalize this Upasthitiḥ sheet? Nāyakāḥ will no longer be able to edit it.')) return;
     setLoading(true);
     try {
       const { error } = await supabase

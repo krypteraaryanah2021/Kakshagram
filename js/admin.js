@@ -145,7 +145,7 @@ function collectExtraSlidesInputs() {
 
 export function openCreateModal(defaultType = 'post', existingItem = null) {
   if (!isLevel2Unlocked()) {
-    showToast('Unlock Amātya access first.', 'error');
+    showToast('Unlock Nāyakaḥ access first.', 'error');
     return;
   }
 
@@ -466,7 +466,7 @@ function collectReelCtaInputs() {
 
 export function openReelCreateModal(existingReel = null) {
   if (!isLevel2Unlocked() || !hasAuthorityFlag('can_reel')) {
-    showToast('Unlock Amātya with Reel permission to add or edit reels.', 'error');
+    showToast('Unlock Nāyakaḥ with Reel permission to add or edit reels.', 'error');
     return;
   }
 
@@ -628,7 +628,7 @@ async function handleReelCreateSubmit(event) {
 
 export function openLiveUpdateModal() {
   if (!isLevel2Unlocked()) {
-    showToast('Unlock Amātya mode first to post a live lecture update.', 'error');
+    showToast('Unlock Nāyakaḥ mode first to post a live lecture update.', 'error');
     return;
   }
   const form = document.getElementById('form-live-update');
@@ -685,7 +685,7 @@ async function handleLiveUpdateSubmit(event) {
 
 export function openStoryCreateModal(existingStory = null) {
   if (!isLevel2Unlocked() || !hasAuthorityFlag('can_story')) {
-    showToast('Unlock Amātya with Story permission to post or edit stories.', 'error');
+    showToast('Unlock Nāyakaḥ with Story permission to post or edit stories.', 'error');
     return;
   }
 
@@ -1037,7 +1037,7 @@ function renderAdminList() {
       subtitleEl.textContent = 'Manage Faculty Directory, Sem Plan PDF, Formats & Search Filters';
     } else {
       subtitleEl.textContent = isCR
-        ? 'Mūla-Tantra: Approve Sabhya, assign Amātya roles, flags & custom post'
+        ? 'Kakṣānāyakaḥ: Approve students, assign Nāyakāḥ roles, flags & custom post'
         : 'View-only Directory';
     }
   }
@@ -1142,7 +1142,7 @@ function renderAdminList() {
           ${
             showAuthControls
               ? `<div class="card-box" style="margin-top: 8px; padding: 10px;" data-perms-box="${escapeHtml(member.id)}">
-                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Amātya Flags &amp; Allowed Batches</div>
+                  <div class="muted-text" style="font-size: 11px; font-weight: 700; margin-bottom: 4px;">Nāyakāḥ Flags &amp; Allowed Batches</div>
                   <div class="flag-grid">
                     <label class="flag-chip"><input type="checkbox" data-flag="can_post" ${member.can_post !== false ? 'checked' : ''}/> Post</label>
                     <label class="flag-chip"><input type="checkbox" data-flag="can_story" ${member.can_story !== false ? 'checked' : ''}/> Story</label>
@@ -1436,7 +1436,7 @@ async function handleSemesterRenameSubmit(event) {
       throw new Error(data.error);
     }
     if (data === false) {
-      throw new Error('Incorrect Mūla-Tantra password or rename failed.');
+      throw new Error('Incorrect Kakṣānāyakaḥ password or rename failed.');
     }
 
     clearLocalSemesterOverlay();
@@ -1501,7 +1501,7 @@ async function handleSemesterDeleteSubmit(event) {
       throw new Error(data.error);
     }
     if (data === false) {
-      throw new Error('Incorrect Mūla-Tantra password or deletion denied.');
+      throw new Error('Incorrect Kakṣānāyakaḥ password or deletion denied.');
     }
 
     clearLocalSemesterOverlay();
@@ -2225,7 +2225,7 @@ async function handleArchiveCurrentSemester() {
 
 export async function openAdminModal(initialTab = 'pending') {
   if (!isLevel3Unlocked()) {
-    showToast('Unlock Mūla-Tantra first.', 'error');
+    showToast('Unlock Kakṣānāyakaḥ first.', 'error');
     return;
   }
 
@@ -2660,7 +2660,7 @@ export function initAdminModule() {
     try {
       await saveAppConfigFields({ attendance_locked_by_cr: locked });
       showToast(
-        locked ? 'Amātya Upasthiti access locked.' : 'Amātya Upasthiti access enabled.',
+        locked ? 'Nāyakāḥ Upasthitiḥ access locked.' : 'Nāyakāḥ Upasthitiḥ access enabled.',
         locked ? 'info' : 'success'
       );
     } catch (err) {

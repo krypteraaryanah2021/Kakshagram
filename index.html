@@ -16,10 +16,11 @@
   <link rel="apple-touch-icon" href="./assets/icon-512.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Grand+Hotel&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Grand+Hotel&family=Inter:wght@400;500;600;700;800&family=Noto+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
   <link rel="stylesheet" href="./css/sanskrit_gates.css" />
   <link rel="stylesheet" href="./css/desktop_web.css" />
+  <link rel="stylesheet" href="./css/v2_theme.css" />
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -152,31 +153,41 @@
             <button type="button" class="kg-side-btn" data-kg-nav="inbox">
               <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
               <span class="kg-side-label">Messages</span>
+              <span id="badge-side-messages" class="kg-unread-badge is-icon-corner hidden">0</span>
             </button>
             <button type="button" class="kg-side-btn" data-kg-nav="search">
               <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span class="kg-side-label">Search</span>
+              <span class="kg-side-label">Archive</span>
             </button>
             <button type="button" id="btn-kg-notifications" class="kg-side-btn" data-kg-nav="notifications">
               <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
               <span class="kg-side-label">Notifications</span>
+              <span id="badge-side-notifs" class="kg-unread-badge is-icon-corner hidden">0</span>
             </button>
             <button type="button" class="kg-side-btn" data-kg-nav="profile">
               <span id="kg-side-avatar" class="kg-side-avatar"></span>
               <span class="kg-side-label">Profile</span>
             </button>
-            <button type="button" id="btn-kg-create" class="kg-side-btn" data-kg-nav="create">
-              <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 8v8M8 12h8"/></svg>
-              <span class="kg-side-label">Create</span>
-            </button>
           </nav>
         </div>
 
-        <button type="button" id="btn-kg-more" class="kg-side-btn" aria-haspopup="true" aria-expanded="false">
-          <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
-          <span class="kg-side-label">More</span>
-        </button>
+        <div style="display:flex;flex-direction:column;gap:4px;width:100%;">
+          <button type="button" id="btn-kg-create" class="kg-side-btn" data-kg-nav="create-menu" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 8v8M8 12h8"/></svg>
+            <span class="kg-side-label">Create new</span>
+          </button>
+          <button type="button" id="btn-kg-more" class="kg-side-btn" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+            <span class="kg-side-label">More</span>
+            <span id="badge-side-more" class="kg-unread-badge is-icon-corner hidden">0</span>
+          </button>
+        </div>
       </aside>
+
+      <!-- Desktop Create New Popover -->
+      <div id="kg-create-popover" class="kg-create-popover kg-desktop-only hidden" role="menu">
+        <button type="button" id="btn-create-pop-post" class="kg-more-item" role="menuitem"><span>Post</span></button>
+      </div>
 
       <!-- Desktop Slide-Out Notifications Drawer (397px) -->
       <aside id="kg-notif-drawer" class="kg-notif-drawer kg-desktop-only hidden" aria-label="Notifications Drawer">
@@ -184,17 +195,37 @@
           <h3 style="font-size: 20px; font-weight: 800;">Notifications</h3>
           <button type="button" id="btn-kg-close-notif" class="modal-close" aria-label="Close Notifications">&times;</button>
         </div>
-        <button type="button" id="btn-kg-notif-upasthiti" class="btn btn-saffron btn-sm btn-full">Open Upasthiti Attendance</button>
+        <button type="button" id="btn-kg-notif-upasthiti" class="btn btn-upasthiti btn-sm btn-full">Open Upasthitiḥ</button>
         <div id="kg-notif-list" class="admin-list"></div>
       </aside>
 
-      <!-- Desktop More Popover -->
+      <!-- Desktop More Popover (Exact 3 Sections) -->
       <div id="kg-more-popover" class="kg-more-popover kg-desktop-only hidden" role="menu">
-        <button type="button" id="btn-more-settings" class="kg-more-item" role="menuitem"><span>Settings &amp; Docs</span></button>
+        <div class="kg-more-section-label">Class Hub</div>
+        <button type="button" id="btn-more-cr-ai" class="kg-more-item" role="menuitem">
+          <span>CR AI</span>
+          <span id="badge-more-crai" class="kg-unread-badge is-inline hidden">0</span>
+        </button>
+        <button type="button" id="btn-more-timeline" class="kg-more-item" role="menuitem"><span>Timeline</span></button>
+        <button type="button" id="btn-more-exam" class="kg-more-item" role="menuitem"><span>Exam</span></button>
+        <button type="button" id="btn-more-results" class="kg-more-item" role="menuitem"><span>Results</span></button>
+        <button type="button" id="btn-more-whatsapp" class="kg-more-item" role="menuitem"><span>WhatsApp</span></button>
+
+        <div class="kg-more-divider"></div>
+        <div class="kg-more-section-label">Account</div>
+        <button type="button" id="btn-more-settings" class="kg-more-item" role="menuitem"><span>Settings</span></button>
+        <button type="button" id="btn-more-activity" class="kg-more-item" role="menuitem"><span>Your Activity</span></button>
         <button type="button" id="btn-more-saved" class="kg-more-item" role="menuitem"><span>Saved</span></button>
-        <button type="button" id="btn-more-appearance" class="kg-more-item" role="menuitem"><span>Switch Appearance</span></button>
-        <button type="button" id="btn-more-nayaka" class="kg-more-item is-accent hidden" role="menuitem"><span>Nāyaka-Maṇḍala</span></button>
-        <button type="button" id="btn-more-cr-panel" class="kg-more-item is-accent hidden" role="menuitem"><span>CR Control Panel</span></button>
+        <button type="button" id="btn-more-appearance" class="kg-more-item" role="menuitem">
+          <span>Switch appearance</span>
+          <span id="lbl-appearance-mode" class="muted-text" style="font-size:11px;">Dark</span>
+        </button>
+        <button type="button" id="btn-more-report" class="kg-more-item" role="menuitem"><span>Report a problem</span></button>
+
+        <div class="kg-more-divider"></div>
+        <div class="kg-more-section-label">Session</div>
+        <button type="button" id="btn-more-switch-accounts" class="kg-more-item" role="menuitem"><span>Switch accounts</span></button>
+        <button type="button" id="btn-more-cr-panel" class="kg-more-item is-accent hidden" role="menuitem"><span>Kakṣānāyakaḥ Panel</span></button>
         <button type="button" id="btn-more-logout" class="kg-more-item" role="menuitem" style="color: #f87171;"><span>Log out</span></button>
       </div>
 
@@ -202,6 +233,7 @@
       <button type="button" id="kg-floating-messages" class="kg-floating-messages kg-desktop-only" aria-label="Open Messages">
         <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/></svg>
         <span>Messages</span>
+        <span id="badge-floating-messages" class="kg-unread-badge hidden">0</span>
       </button>
 
       <!-- Top Header (3-Column Mobile Header) -->
@@ -349,7 +381,7 @@
             <div id="search-filter-levels-container"></div>
 
             <div id="search-batch-filter-group" class="filter-group hidden">
-              <span class="filter-label">Batch (Amātya / Mūla-Tantra)</span>
+              <span class="filter-label">BATCH (NĀYAKĀḤ)</span>
               <div id="search-batch-chips" class="chip-row">
                 <button type="button" class="chip active" data-batch-filter="ALL_FILTER">All Batches</button>
                 <button type="button" class="chip" data-batch-filter="B1">B1</button>
@@ -363,29 +395,11 @@
           </div>
         </section>
 
-        <!-- TAB 5: PROFILE & 3-TAB SYSTEM -->
-        <section id="tab-profile" class="tab-panel" aria-label="Profile and Timetable">
+        <!-- TAB 5: PROFILE & 3-TAB SYSTEM (Non-Boxed Redesign) -->
+        <section id="tab-profile" class="tab-panel" aria-label="Profile">
           <div class="kg-profile-wrap">
-            <div class="profile-top-bar">
-              <button id="btn-profile-level2-unlock" class="header-plain-btn" type="button" title="Amātya Access" aria-label="Unlock Amātya">
-                <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
-              </button>
-              <div class="profile-top-center">
-                <span class="profile-top-title">Profile</span>
-                <button id="profile-tier-pill" type="button" class="tier-lock-pill hidden">Amātya</button>
-              </div>
-              <div class="header-right">
-                <button id="btn-profile-logout-top" class="header-plain-btn" type="button" title="Logout" aria-label="Logout">
-                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9"/></svg>
-                </button>
-                <button id="btn-profile-menu" class="header-plain-btn" type="button" title="Class Drawer" aria-label="Open Menu">
-                  <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
-                </button>
-              </div>
-            </div>
-
-            <div class="panel-pad">
-              <div id="profile-card" class="profile-card"></div>
+            <div class="panel-pad" style="padding-top: 8px;">
+              <div id="profile-card" class="profile-clean-root"></div>
 
               <div id="profile-highlights-section" class="profile-highlights-section"></div>
 
@@ -451,6 +465,13 @@
           <span>Reels</span>
         </button>
 
+        <button type="button" class="nav-btn nav-btn-create" id="btn-mobile-create" aria-label="New">
+          <span class="nav-create-box" aria-hidden="true">
+            <svg viewBox="0 0 24 24" style="width:16px;height:16px;"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" d="M12 5v14M5 12h14"/></svg>
+          </span>
+          <span>New</span>
+        </button>
+
         <button type="button" class="nav-btn" data-tab="inbox" aria-label="Inbox">
           <svg viewBox="0 0 24 24" class="nav-icon nav-icon-outline" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/>
@@ -458,7 +479,7 @@
           <svg viewBox="0 0 24 24" class="nav-icon nav-icon-filled" aria-hidden="true">
             <path fill="currentColor" d="M22.71 2.29a1 1 0 00-1.08-.21l-19 8a1 1 0 00-.06 1.82l7.15 3.36 3.36 7.15a1 1 0 00.91.59h.05a1 1 0 00.9-.67l8-19a1 1 0 00-.23-1.04zm-11.98 11.4L6.3 11.61l11.27-4.74-6.84 6.82zm1.66 4.01l-2.08-4.43 6.82-6.84-4.74 11.27z"/>
           </svg>
-          <span>Inbox</span>
+          <span>Messages</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="search" aria-label="Search">
@@ -742,12 +763,12 @@
         <div class="card-box stack-form">
           <div class="semester-card-top">
             <div>
-              <span class="filter-label" style="margin-bottom: 2px;">Upasthiti Access Control</span>
-              <div class="post-subline">Temporarily lock Amātya from creating or editing Upasthiti sheets.</div>
+              <span class="filter-label" style="margin-bottom: 2px;">Upasthitiḥ Access Control</span>
+              <div class="post-subline">Temporarily lock Nāyakāḥ from creating or editing Upasthitiḥ sheets.</div>
             </div>
             <label class="toggle-row" for="admin-attendance-lock-toggle" style="font-size: 12px;">
               <input id="admin-attendance-lock-toggle" type="checkbox" />
-              <span>Lock Amātya Upasthiti Access</span>
+              <span>Lock Nāyakāḥ Upasthitiḥ Access</span>
             </label>
           </div>
         </div>
@@ -756,8 +777,8 @@
           <span class="filter-label" style="margin-bottom: 0;">Update Tier Passwords</span>
           <div class="form-row">
             <select id="admin-pass-tier-select" class="role-select">
-              <option value="2">Amātya</option>
-              <option value="3">Mūla-Tantra</option>
+              <option value="2">Nāyakāḥ</option>
+              <option value="3">Kakṣānāyakaḥ</option>
             </select>
             <input id="admin-pass-new-input" type="password" required minlength="4" placeholder="New password..." />
           </div>
@@ -1014,12 +1035,12 @@
     </div>
   </div>
 
-  <!-- Sanskrit Terminal Gates (Amātya / Mūla-Tantra) -->
+  <!-- Sanskrit Terminal Gates (Nāyakāḥ / Kakṣānāyakaḥ) -->
   <div id="modal-tier-auth" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="tier-auth-title">
     <div class="modal-sheet kg-terminal-sheet">
       <div class="kg-terminal-header">
         <div>
-          <span id="tier-auth-eyebrow" class="kg-gate-eyebrow">Amātya · Gate II</span>
+          <span id="tier-auth-eyebrow" class="kg-gate-eyebrow">Nāyakaḥ · Gate II</span>
           <h3 id="tier-auth-title" class="kg-gate-headline">Nāyakaḥ praviśatu</h3>
         </div>
         <button type="button" class="modal-close" data-close-modal="modal-tier-auth" aria-label="Close">&times;</button>
@@ -1287,7 +1308,7 @@
         <button type="button" class="modal-close" data-close-modal="modal-attendance" aria-label="Close">&times;</button>
       </div>
 
-      <!-- Sabhya (Level 1 Student) View -->
+      <!-- Level 1 Student View -->
       <div id="attendance-student-view" class="stack-form">
         <div id="attendance-active-checkin"></div>
         <div class="panel-title-row" style="margin: 8px 0 4px;">
@@ -1297,10 +1318,10 @@
         <div id="attendance-student-log" class="admin-list"></div>
       </div>
 
-      <!-- Amātya (Level 2) / Mūla-Tantra (Level 3) View -->
+      <!-- Nāyakāḥ (Level 2) / Kakṣānāyakaḥ (Level 3) View -->
       <div id="attendance-authority-view" class="hidden stack-form">
         <div id="attendance-locked-banner" class="alert-banner hidden" role="alert">
-          Upasthiti is currently locked by Mūla-Tantra.
+          Upasthitiḥ is currently locked by Kakṣānāyakaḥ.
         </div>
 
         <div id="attendance-auth-controls" class="stack-form">
@@ -1447,7 +1468,7 @@
           <input id="sem-rename-new" type="text" required minlength="2" maxlength="30" placeholder="e.g. SY-Sem4" />
         </div>
         <div class="form-group">
-          <label for="sem-rename-password">Mūla-Tantra Password</label>
+          <label for="sem-rename-password">Kakṣānāyakaḥ Password</label>
           <input id="sem-rename-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <div class="form-row">
@@ -1475,7 +1496,7 @@
       <form id="form-semester-delete" class="stack-form">
         <input type="hidden" id="sem-delete-name" value="" />
         <div class="form-group">
-          <label for="sem-delete-password">Mūla-Tantra Password</label>
+          <label for="sem-delete-password">Kakṣānāyakaḥ Password</label>
           <input id="sem-delete-password" type="password" required autocomplete="current-password" placeholder="Enter authority password" />
         </div>
         <div class="form-row">
@@ -1486,7 +1507,7 @@
     </div>
   </div>
 
-  <!-- Profile Highlight Create Modal (Amātya / Mūla-Tantra) -->
+  <!-- Profile Highlight Create Modal (Nāyakāḥ / Kakṣānāyakaḥ) -->
   <div id="modal-highlight-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="highlight-create-title">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -1512,7 +1533,7 @@
     </div>
   </div>
 
-  <!-- Highlight Card Add Modal (Amātya / Mūla-Tantra) -->
+  <!-- Highlight Card Add Modal (Nāyakāḥ / Kakṣānāyakaḥ) -->
   <div id="modal-highlight-card" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="highlight-card-title">
     <div class="modal-sheet">
       <div class="modal-header">
@@ -1560,6 +1581,188 @@
   <!-- Global Loading Overlay -->
   <div id="global-loader" class="loader-overlay hidden" role="status" aria-live="polite">
     <div class="spinner"></div>
+  </div>
+
+  <!-- V2: Avatar Square Crop / Zoom / Drag Modal -->
+  <div id="modal-avatar-crop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="avatar-crop-title">
+    <div class="modal-sheet" style="max-width:360px;">
+      <div class="modal-header">
+        <h3 id="avatar-crop-title">Crop Photo</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-avatar-crop" aria-label="Close">&times;</button>
+      </div>
+      <div class="stack-form">
+        <div id="kg-crop-stage" class="kg-crop-stage">
+          <img id="kg-crop-preview-img" alt="Crop preview" />
+          <div class="kg-crop-circle-guide" aria-hidden="true"></div>
+        </div>
+        <div class="form-group">
+          <label for="kg-crop-zoom">Zoom</label>
+          <input id="kg-crop-zoom" type="range" min="1" max="3" step="0.02" value="1" />
+        </div>
+        <div class="form-row">
+          <button type="button" id="btn-crop-cancel" class="btn btn-secondary btn-sm">Cancel</button>
+          <button type="button" id="btn-crop-save" class="btn btn-primary btn-sm">Save Photo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- V2: DP Lightbox Modal -->
+  <div id="modal-dp-lightbox" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Profile Photo Lightbox">
+    <div style="text-align:center;padding:16px;">
+      <img id="kg-lightbox-img" class="kg-lightbox-img" alt="Profile Photo" />
+      <p id="kg-lightbox-caption" style="color:#fff;font-weight:700;margin-top:12px;"></p>
+      <button type="button" class="btn btn-secondary btn-sm" style="margin-top:10px;" data-close-modal="modal-dp-lightbox">Close</button>
+    </div>
+  </div>
+
+  <!-- V2: Edit 1-line Bio Modal -->
+  <div id="modal-edit-bio" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-bio-title">
+    <div class="modal-sheet" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="edit-bio-title">Edit Bio</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-edit-bio" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-edit-bio" class="stack-form">
+        <div class="form-group">
+          <label for="edit-bio-input">1-line Bio (<span id="edit-bio-count">0</span>/100)</label>
+          <input id="edit-bio-input" type="text" maxlength="100" placeholder="Short 1-line bio..." />
+        </div>
+        <div class="form-row">
+          <button type="button" class="btn btn-secondary btn-sm" data-close-modal="modal-edit-bio">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm">Save Bio</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- V2: Settings Modal (Edit Profile, Locked My Info, Password Reset, Notifs) -->
+  <div id="modal-settings" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-sheet modal-sheet-tall" style="max-width:480px;">
+      <div class="modal-header">
+        <h3 id="settings-title">Settings</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-settings" aria-label="Close">&times;</button>
+      </div>
+      <div class="stack-form" id="settings-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- V2: Your Activity (2-pane: Interactions, Posts, Account History) -->
+  <div id="modal-activity" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="activity-title">
+    <div class="modal-sheet modal-sheet-tall" style="max-width:640px;">
+      <div class="modal-header">
+        <h3 id="activity-title">Your Activity</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-activity" aria-label="Close">&times;</button>
+      </div>
+      <div class="activity-2pane">
+        <div class="activity-nav" id="activity-nav-tabs">
+          <button type="button" class="activity-nav-btn active" data-act-tab="interactions">Interactions</button>
+          <button type="button" class="activity-nav-btn" data-act-tab="posts">Posts</button>
+          <button type="button" class="activity-nav-btn" data-act-tab="history">Account History</button>
+        </div>
+        <div id="activity-pane-content" class="admin-list" style="overflow-y:auto;max-height:58dvh;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- V2: Report a Problem Modal -->
+  <div id="modal-report-problem" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="report-problem-title">
+    <div class="modal-sheet" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 id="report-problem-title">Report a problem</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-report-problem" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-report-problem" class="stack-form">
+        <div class="form-group">
+          <label for="report-problem-text">Describe the issue</label>
+          <textarea id="report-problem-text" rows="4" required minlength="5" maxlength="1000" placeholder="Tell Kakṣānāyakaḥ what went wrong..."></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Submit Report</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- V2: Switch Accounts Modal (IAST headings, step down/up smoothly) -->
+  <div id="modal-switch-accounts" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="switch-accounts-title">
+    <div class="modal-sheet" style="max-width:400px;">
+      <div class="modal-header">
+        <h3 id="switch-accounts-title">Switch accounts</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-switch-accounts" aria-label="Close">&times;</button>
+      </div>
+      <div id="switch-accounts-body" class="stack-form"></div>
+    </div>
+  </div>
+
+  <!-- V2: Note Popup Modal -->
+  <div id="modal-note-popup" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Note">
+    <div class="modal-sheet" style="max-width:360px;text-align:center;">
+      <div id="note-popup-body"></div>
+    </div>
+  </div>
+
+  <!-- V2: Create/Edit 24h Note Modal (Nāyakāḥ Only) -->
+  <div id="modal-note-create" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="note-create-title">
+    <div class="modal-sheet" style="max-width:400px;">
+      <div class="modal-header">
+        <h3 id="note-create-title">Share a Note</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-note-create" aria-label="Close">&times;</button>
+      </div>
+      <form id="form-note-create" class="stack-form">
+        <input type="hidden" id="note-edit-id" value="" />
+        <div class="form-group">
+          <label for="note-body-input">Note (max 60 chars, expires in 24h)</label>
+          <input id="note-body-input" type="text" required maxlength="60" placeholder="Quick update..." />
+        </div>
+        <div class="form-group">
+          <label for="note-music-url">Optional Music Link (YouTube / YT Music / Spotify)</label>
+          <input id="note-music-url" type="url" placeholder="https://open.spotify.com/track/... or YouTube URL" />
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label for="note-music-title">Track Title</label>
+            <input id="note-music-title" type="text" maxlength="80" placeholder="Optional" />
+          </div>
+          <div class="form-group">
+            <label for="note-music-artist">Artist</label>
+            <input id="note-music-artist" type="text" maxlength="80" placeholder="Optional" />
+          </div>
+        </div>
+        <div class="form-row">
+          <button type="button" id="btn-note-delete" class="btn btn-danger btn-sm hidden">Delete</button>
+          <button type="submit" class="btn btn-primary btn-sm" style="flex:1;">Share Note</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- V2: Manual Archive / Restore Dialog -->
+  <div id="modal-archive-action" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="archive-action-title">
+    <div class="modal-sheet" style="max-width:420px;">
+      <div class="modal-header">
+        <h3 id="archive-action-title">Restore to Feed</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-archive-action" aria-label="Close">&times;</button>
+      </div>
+      <div id="archive-action-body" class="stack-form"></div>
+    </div>
+  </div>
+
+  <!-- V2: CR AI Modal -->
+  <div id="modal-cr-ai" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cr-ai-title">
+    <div class="modal-sheet modal-sheet-tall" style="max-width:560px;">
+      <div class="modal-header">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <h3 id="cr-ai-title">CR AI</h3>
+          <span id="cr-ai-quota-pill" class="cr-ai-quota-pill">3 / 3 left today</span>
+        </div>
+        <button type="button" class="modal-close" data-close-modal="modal-cr-ai" aria-label="Close">&times;</button>
+      </div>
+      <div id="cr-ai-messages" class="cr-ai-messages"></div>
+      <form id="form-cr-ai" class="dm-pill-composer" style="margin:6px 0 2px;">
+        <input id="cr-ai-input" type="text" required minlength="2" maxlength="500" placeholder="Ask about notices, deadlines, timetable, faculty..." autocomplete="off" />
+        <button type="submit" id="btn-cr-ai-send" class="dm-pill-send">Ask</button>
+      </form>
+      <p class="cr-ai-disclaimer">AI can make mistakes. Important deadlines aur notices official posts se verify kar lein.</p>
+    </div>
   </div>
 
   <!-- Toast Container -->

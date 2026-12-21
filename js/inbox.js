@@ -1,10 +1,12 @@
 import {
   appState,
+  closeModal,
   escapeHtml,
   formatTimeAgo,
   getActiveSemesterLabel,
   getAuthorAvatarUrl,
   getAvailableSemesters,
+  getIastRoleLabel,
   getInitials,
   getViewingSemesterLabel,
   isAuthorityRole,
@@ -24,6 +26,7 @@ import {
   showToast,
   supabase
 } from './config.js';
+import { openAvatarCropperModal, openDpLightbox } from './v2_features.js';
 import {
   handleLogout,
   lockToLevel1,
@@ -735,18 +738,15 @@ async function resizeAndCropAvatarToJpegDataUrl(file) {
   }
 }
 
-async function handleAvatarFileChange(event, fieldName = 'avatar_url') {
-  const file = event.target?.files?.[0];
-  if (!file || !supabase || !appState.profile) return;
-
-  if (!file.type.startsWith('image/')) {
-    showToast('Please select a valid image file.', 'error');
+async function saveCroppedAvatarDataUrl(dataUrl, fieldName = 'avatar_url') {
+  if (!supabase || !appState.profile) return;
+  if (fieldName === 'authority_avatar_url' && !isAuthorityRole(appState.profile.role)) {
+    showToast('Only Nāyakāḥ can upload an Authority Photo.', 'error');
     return;
   }
 
   setLoading(true);
   try {
-    const dataUrl = await resizeAndCropAvatarToJpegDataUrl(file);
     const updatePayload = fieldName === 'authority_avatar_url'
       ? { authority_avatar_url: dataUrl }
       : { avatar_url: dataUrl };
@@ -765,14 +765,38 @@ async function handleAvatarFileChange(event, fieldName = 'avatar_url') {
     renderProfileCard();
     renderBottomNavAvatar();
     showToast(
-      fieldName === 'authority_avatar_url' ? 'Authority display photo updated!' : 'Profile photo updated!',
+      fieldName === 'authority_avatar_url' ? 'Authority Photo updated!' : 'Profile photo updated!',
       'success'
     );
   } catch (err) {
     showToast(err.message || 'Could not update profile photo.', 'error');
   } finally {
-    event.target.value = '';
     setLoading(false);
+  }
+}
+
+async function handleAvatarFileChange(event, fieldName = 'avatar_url') {
+  const file = event.target?.files?.[0];
+  event.target.value = '';
+  if (!file || !supabase || !appState.profile) return;
+
+  if (!file.type.startsWith('image/')) {
+    showToast('Please select a valid image file.', 'error');
+    return;
+  }
+  if (fieldName === 'authority_avatar_url' && !isAuthorityRole(appState.profile.role)) {
+    showToast('Only Nāyakāḥ can upload an Authority Photo.', 'error');
+    return;
+  }
+
+  try {
+    await openAvatarCropperModal(
+      file,
+      fieldName === 'authority_avatar_url' ? 'Crop Authority Photo' : 'Crop Profile Photo',
+      (dataUrl) => saveCroppedAvatarDataUrl(dataUrl, fieldName)
+    );
+  } catch (err) {
+    showToast(err.message || 'Could not open image cropper.', 'error');
   }
 }
 
@@ -782,89 +806,102 @@ function renderProfileCard() {
   if (!container || !profile) return;
 
   const batchCode = profile.batches?.batch_code || appState.batchesById[profile.batch_id] || '—';
-  const avatarUrl = sanitizeAvatarUrl(profile.avatar_url);
-  const unlocked2 = isLevel2Unlocked();
-  const authAvatarUrl = unlocked2 ? sanitizeAvatarUrl(profile.authority_avatar_url) : '';
-  const isCustomDesignated = unlocked2 && isCustomRoleHolder(profile, appState.appConfig);
-  const customLabel = appState.appConfig?.custom_role_short_code || appState.appConfig?.custom_role_label || 'Custom';
+  const isNayakaRole = isAuthorityRole(profile.role);
+  const useAuthPhoto = isNayakaRole;
+  const displayAvatar = useAuthPhoto
+    ? (sanitizeAvatarUrl(profile.authority_avatar_url) || sanitizeAvatarUrl(profile.avatar_url))
+    : sanitizeAvatarUrl(profile.avatar_url);
+  const unlocked3 = isLevel3Unlocked();
+  const activeRoleLabel = isLevel2Unlocked() ? getIastRoleLabel(profile.role) : '';
+  const bioText = String(profile.bio || '').trim();
+  const canResetAuthPhoto = unlocked3 && useAuthPhoto && Boolean(sanitizeAvatarUrl(profile.authority_avatar_url));
+  const canClearBio = unlocked3 && Boolean(bioText);
 
   container.innerHTML = `
-    <div class="profile-side-header">
-      <div class="profile-avatar-col">
-        <div class="profile-avatar-lg">
-          <div class="profile-avatar-lg-inner">
-            ${
-              avatarUrl
-                ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(profile.full_name)}" />`
-                : escapeHtml(getInitials(profile.full_name))
-            }
-          </div>
+    <div class="profile-clean-top">
+      <button type="button" id="btn-profile-dp-lightbox" class="profile-clean-avatar-btn" aria-label="View profile photo">
+        <div class="profile-clean-avatar-inner">
+          ${
+            displayAvatar
+              ? `<img src="${escapeHtml(displayAvatar)}" alt="${escapeHtml(profile.full_name)}" referrerpolicy="no-referrer" />`
+              : escapeHtml(getInitials(profile.full_name))
+          }
         </div>
-        <button id="btn-change-photo" type="button" class="btn-change-photo">Change Photo</button>
-        <input id="profile-avatar-input" type="file" accept="image/*" class="hidden" />
+      </button>
 
-        ${
-          unlocked2
-            ? `<div style="margin-top: 8px; display:flex; flex-direction:column; align-items:center; gap:4px;">
-                <div class="profile-avatar-lg" style="width:46px;height:46px;background:linear-gradient(135deg,#0095f6,#6366f1);">
-                  <div class="profile-avatar-lg-inner" style="font-size:14px;">
-                    ${
-                      authAvatarUrl || avatarUrl
-                        ? `<img src="${escapeHtml(authAvatarUrl || avatarUrl)}" alt="Authority Avatar" />`
-                        : escapeHtml(getInitials(profile.full_name))
-                    }
-                  </div>
-                </div>
-                <button id="btn-change-authority-photo" type="button" class="btn-change-photo">Auth Photo</button>
-                <input id="profile-authority-avatar-input" type="file" accept="image/*" class="hidden" />
-              </div>`
-            : ''
-        }
-      </div>
-
-      <div class="profile-side-info">
-        <div class="post-author-line" style="flex-wrap: wrap;">
-          <span class="profile-name" style="font-weight: 800; font-size: 17px;">${escapeHtml(profile.full_name)}</span>
-          ${unlocked2 ? `<span class="pill-badge pill-role-${escapeHtml(profile.role)}">${escapeHtml(profile.role)}</span>` : ''}
-          ${isCustomDesignated ? `<span class="pill-badge pill-batch">${escapeHtml(customLabel)}</span>` : ''}
+      <div class="profile-clean-meta">
+        <div class="profile-clean-name-row">
+          <span class="profile-clean-name">${escapeHtml(profile.full_name)}</span>
+          ${activeRoleLabel ? `<span class="profile-clean-role-badge">${escapeHtml(activeRoleLabel)}</span>` : ''}
         </div>
-        <div class="muted-text" style="margin-top: 3px; font-size: 12.5px; word-break: break-all;">${escapeHtml(profile.email)}</div>
-
-        <div class="profile-stats-2x2">
-          <div class="profile-stat-mini">
-            <span class="profile-stat-label">Roll No</span>
-            <span class="profile-stat-val">${escapeHtml(profile.roll_no || '—')}</span>
-          </div>
-          <div class="profile-stat-mini">
-            <span class="profile-stat-label">Batch</span>
-            <span class="profile-stat-val">${escapeHtml(batchCode)}</span>
-          </div>
-          <div class="profile-stat-mini">
-            <span class="profile-stat-label">Mobile No</span>
-            <span class="profile-stat-val">${escapeHtml(profile.mobile_no || profile.mobile || '—')}</span>
-          </div>
-          <div class="profile-stat-mini">
-            <span class="profile-stat-label">PRN</span>
-            <span class="profile-stat-val">${escapeHtml(profile.prn || '—')}</span>
-          </div>
+        <div class="profile-clean-submeta">Roll ${escapeHtml(profile.roll_no || '—')} · ${escapeHtml(batchCode)} · PRN ${escapeHtml(profile.prn || '—')}</div>
+        ${bioText ? `<div class="profile-clean-bio">${escapeHtml(bioText)}</div>` : ''}
+        <div class="profile-clean-actions">
+          <button id="btn-change-photo" type="button" class="btn btn-secondary btn-xs">${useAuthPhoto ? 'Authority Photo' : 'Change Photo'}</button>
+          <input id="profile-avatar-input" type="file" accept="image/*" class="hidden" />
+          <button id="btn-edit-bio" type="button" class="btn btn-secondary btn-xs">${bioText ? 'Edit Bio' : 'Add Bio'}</button>
+          ${canResetAuthPhoto ? `<button id="btn-reset-auth-photo" type="button" class="btn btn-danger btn-xs">Reset Authority Photo</button>` : ''}
+          ${canClearBio ? `<button id="btn-clear-bio" type="button" class="btn btn-danger btn-xs">Clear bio</button>` : ''}
         </div>
       </div>
     </div>
   `;
 
-  const fileInput = document.getElementById('profile-avatar-input');
-  document.getElementById('btn-change-photo')?.addEventListener('click', () => {
-    fileInput?.click();
+  document.getElementById('btn-profile-dp-lightbox')?.addEventListener('click', () => {
+    if (displayAvatar) openDpLightbox(displayAvatar, profile.full_name);
   });
-  fileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'avatar_url'));
 
-  if (unlocked2) {
-    const authFileInput = document.getElementById('profile-authority-avatar-input');
-    document.getElementById('btn-change-authority-photo')?.addEventListener('click', () => {
-      authFileInput?.click();
-    });
-    authFileInput?.addEventListener('change', (e) => handleAvatarFileChange(e, 'authority_avatar_url'));
-  }
+  const fileInput = document.getElementById('profile-avatar-input');
+  document.getElementById('btn-change-photo')?.addEventListener('click', () => fileInput?.click());
+  fileInput?.addEventListener('change', (e) =>
+    handleAvatarFileChange(e, useAuthPhoto ? 'authority_avatar_url' : 'avatar_url')
+  );
+
+  document.getElementById('btn-edit-bio')?.addEventListener('click', () => {
+    const inp = document.getElementById('edit-bio-input');
+    const cnt = document.getElementById('edit-bio-count');
+    if (inp) inp.value = bioText;
+    if (cnt) cnt.textContent = String(bioText.length);
+    openModal('modal-edit-bio');
+  });
+
+  document.getElementById('btn-reset-auth-photo')?.addEventListener('click', async () => {
+    if (!unlocked3 || !window.confirm('Reset Authority Photo back to default?')) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ authority_avatar_url: null })
+        .eq('id', profile.id);
+      if (error) throw error;
+      profile.authority_avatar_url = null;
+      if (appState.profilesById[profile.id]) appState.profilesById[profile.id].authority_avatar_url = null;
+      renderProfileCard();
+      renderBottomNavAvatar();
+      showToast('Authority Photo reset.', 'info');
+    } catch (err) {
+      showToast(err.message || 'Could not reset photo.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-clear-bio')?.addEventListener('click', async () => {
+    if (!unlocked3 || !window.confirm('Clear this bio?')) return;
+    setLoading(true);
+    try {
+      const { error } = await supabase.from('profiles').update({ bio: null }).eq('id', profile.id);
+      if (error) throw error;
+      profile.bio = null;
+      if (appState.profilesById[profile.id]) appState.profilesById[profile.id].bio = null;
+      renderProfileCard();
+      showToast('Bio cleared.', 'info');
+    } catch (err) {
+      showToast(err.message || 'Could not clear bio.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
 }
 
 export async function loadTimetable() {
@@ -1019,7 +1056,7 @@ function renderSemesterDocCategoryList(category, listElId, toggleBtnId, formElId
     listEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-title">No ${category === 'exam' ? 'Exam' : 'Timeline'} links yet</div>
-        <p>${canManage ? 'Click + Add Link above to add Drive links for ' + escapeHtml(activeSem) + '.' : 'Links added by Amātya or Mūla-Tantra will appear here.'}</p>
+        <p>${canManage ? 'Click + Add Link above to add Drive links for ' + escapeHtml(activeSem) + '.' : 'Links added by Nāyakāḥ will appear here.'}</p>
       </div>
     `;
     return;
@@ -1093,7 +1130,7 @@ function renderTestResultLinks() {
     listEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-title">No test result links yet</div>
-        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by Mūla-Tantra will appear here.'}</p>
+        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by Kakṣānāyakaḥ will appear here.'}</p>
       </div>
     `;
     return;
@@ -1165,8 +1202,8 @@ function renderProfileDrawerContent() {
   renderTestResultLinks();
 }
 
-async function openProfileMenuModal() {
-  activeDrawerTab = 'timeline';
+export async function openProfileDrawerAtTab(tabKey = 'timeline') {
+  activeDrawerTab = tabKey;
   openModal('modal-profile-menu');
   renderProfileDrawerContent();
   try {
@@ -1175,6 +1212,10 @@ async function openProfileMenuModal() {
     console.warn('Could not refresh app_config:', err);
   }
   renderProfileDrawerContent();
+}
+
+async function openProfileMenuModal() {
+  await openProfileDrawerAtTab('timeline');
 }
 
 export async function openProfileSavedTab() {
@@ -1231,7 +1272,7 @@ export async function loadProfileTab() {
 
   if (tier2Btn) {
     tier2Btn.classList.toggle('hidden', !eligible2);
-    tier2Btn.title = unlocked2 ? 'Return to Sabhya View' : 'Amātya Access';
+    tier2Btn.title = unlocked2 ? 'Return to Student View' : 'Nāyakaḥ Access';
   }
   if (tierPill) {
     tierPill.classList.add('hidden');
@@ -1266,7 +1307,7 @@ function updateProfileSubTabUI() {
 export function initInboxAndProfileModule() {
   document.getElementById('form-dm-chat')?.addEventListener('submit', handleDmChatSubmit);
 
-  // Stealth Mūla-Tantra trigger: 2-second long press on Chat semester header (with short-tap dropdown)
+  // Stealth Kakṣānāyakaḥ trigger: 2-second long press on Chat semester header (with short-tap dropdown)
   const semTrigger = document.getElementById('chat-semester-trigger');
   const semDropdown = document.getElementById('chat-semester-dropdown');
   let stealthHoldTimer = null;
@@ -1407,7 +1448,7 @@ export function initInboxAndProfileModule() {
     document.getElementById(formId)?.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (!isLevel2Unlocked()) {
-        showToast('Unlock Amātya access first.', 'error');
+        showToast('Unlock Nāyakaḥ access first.', 'error');
         return;
       }
       const title = document.getElementById(titleInputId)?.value.trim() || '';
@@ -1449,7 +1490,7 @@ export function initInboxAndProfileModule() {
   document.getElementById('form-add-result-link')?.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!isLevel3Unlocked()) {
-      showToast('Unlock Mūla-Tantra first to add test result links.', 'error');
+      showToast('Unlock Kakṣānāyakaḥ first to add test result links.', 'error');
       return;
     }
     const title = document.getElementById('result-link-title')?.value.trim() || '';
@@ -1473,6 +1514,37 @@ export function initInboxAndProfileModule() {
       showToast('Test result link added!', 'success');
     } catch (err) {
       showToast(err.message || 'Could not save test result link.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  // Edit 1-line bio modal handlers
+  const bioInput = document.getElementById('edit-bio-input');
+  bioInput?.addEventListener('input', () => {
+    const cnt = document.getElementById('edit-bio-count');
+    if (cnt) cnt.textContent = String((bioInput.value || '').length);
+  });
+  document.getElementById('form-edit-bio')?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (!supabase || !appState.profile) return;
+    const nextBio = (document.getElementById('edit-bio-input')?.value || '').trim().slice(0, 100);
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ bio: nextBio || null })
+        .eq('id', appState.profile.id);
+      if (error) throw error;
+      appState.profile.bio = nextBio || null;
+      if (appState.profilesById[appState.profile.id]) {
+        appState.profilesById[appState.profile.id].bio = nextBio || null;
+      }
+      closeModal('modal-edit-bio');
+      renderProfileCard();
+      showToast('Bio updated!', 'success');
+    } catch (err) {
+      showToast(err.message || 'Could not update bio.', 'error');
     } finally {
       setLoading(false);
     }

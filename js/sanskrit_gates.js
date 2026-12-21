@@ -52,12 +52,12 @@ export function openSanskritGate(targetTier = 2) {
   if (!appState.profile) return;
 
   if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-    showToast('Nāyaka gate is restricted to active CR, ACR, BR, or designated helpers.', 'error');
+    showToast('Nāyakaḥ gate is restricted to active CR, ACR, or BR.', 'error');
     return;
   }
 
   if (targetTier === 3 && appState.profile.role !== 'CR') {
-    showToast('Kakṣānāyaka gate is restricted to CR.', 'error');
+    showToast('Kakṣānāyakaḥ gate is restricted to CR.', 'error');
     return;
   }
 
@@ -70,7 +70,7 @@ export function openSanskritGate(targetTier = 2) {
 
   if (targetInput) targetInput.value = String(targetTier);
   if (eyebrowEl) {
-    eyebrowEl.textContent = targetTier === 3 ? 'Mūla-Tantra · Gate III' : 'Amātya · Gate II';
+    eyebrowEl.textContent = targetTier === 3 ? 'Kakṣānāyakaḥ · Gate III' : 'Nāyakaḥ · Gate II';
   }
   if (statusEl) {
     statusEl.textContent = '';
@@ -103,11 +103,11 @@ export function initSanskritGates(onUnlockSuccess) {
     const sheet = document.querySelector('#modal-tier-auth .kg-terminal-sheet');
 
     if (targetTier === 3 && appState.profile.role !== 'CR') {
-      showToast('Kakṣānāyaka gate is restricted to CR.', 'error');
+      showToast('Kakṣānāyakaḥ gate is restricted to CR.', 'error');
       return;
     }
     if (targetTier === 2 && !isLevel2Eligible(appState.profile, appState.appConfig)) {
-      showToast('Your account is not eligible for Amātya access.', 'error');
+      showToast('Your account is not eligible for Nāyakaḥ access.', 'error');
       return;
     }
 

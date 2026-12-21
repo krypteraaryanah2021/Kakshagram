@@ -10,10 +10,58 @@ export const SUPABASE_ANON_KEY = 'sb_publishable_G9eyZj-gRmstX4vrH2vtNA_6T-BaRPo
 export const SHEET_WEBHOOK_URL = 'https://script.google.com/macros/s/YOUR_APPS_SCRIPT_DEPLOYMENT_ID/exec';
 
 export const ALLOWED_EMAIL_DOMAIN = '@vit.edu';
+export const WHATSAPP_COMMUNITY_URL = 'https://chat.whatsapp.com/LrSrUwHhaq67hClJiWFPyn';
 
+export const APPEARANCE_STORAGE_KEY = 'kakshagram_appearance_mode';
 export const ACCESS_TIER_STORAGE_KEY = 'kakshagram_access_tier';
 export const ACTIVE_SEMESTER_STORAGE_KEY = 'active_semester';
 export const APP_CONFIG_FALLBACK_KEY = 'kakshagram_app_config_cache';
+
+export function getAppearanceMode() {
+  try {
+    const val = localStorage.getItem(APPEARANCE_STORAGE_KEY);
+    return val === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+export function setAppearanceMode(mode) {
+  const safe = mode === 'light' ? 'light' : 'dark';
+  try {
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, safe);
+  } catch {
+    // Ignore storage errors
+  }
+  document.documentElement.setAttribute('data-theme', safe);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) metaTheme.setAttribute('content', safe === 'light' ? '#ffffff' : '#000000');
+  return safe;
+}
+
+export function syncRoleThemeAttributes() {
+  setAppearanceMode(getAppearanceMode());
+  const isNayakaActive = appState.accessTier >= 2 && isLevel2Eligible(appState.profile, appState.appConfig);
+  if (isNayakaActive) {
+    document.documentElement.setAttribute('data-tier', 'nayaka');
+  } else {
+    document.documentElement.removeAttribute('data-tier');
+  }
+}
+
+export function getIastRoleLabel(roleCode) {
+  if (roleCode === 'CR') return 'Kakṣānāyakaḥ';
+  if (roleCode === 'ACR') return 'Upakakṣānāyakaḥ';
+  if (roleCode === 'BR') return 'Gaṇanāyakaḥ';
+  return 'Student';
+}
+
+export function getEnglishRoleLabel(roleCode, batchCode = '') {
+  if (roleCode === 'CR') return 'CR • Class Representative';
+  if (roleCode === 'ACR') return 'ACR • Assistant Class Representative';
+  if (roleCode === 'BR') return `BR • Batch Representative${batchCode ? ` (${batchCode})` : ''}`;
+  return 'Student';
+}
 
 export const DEFAULT_SEARCH_FILTER_LEVELS = [
   { id: 'subject', name: 'Subject', key: 'subject', options: [] },
@@ -389,6 +437,7 @@ export function setStoredAccessTier(tier) {
   } catch {
     // Ignore sessionStorage errors
   }
+  syncRoleThemeAttributes();
 }
 
 export function isCustomRoleHolder(profile = appState.profile, appConfig = appState.appConfig) {
@@ -453,14 +502,17 @@ export function isActiveAuthorityProfile(authorProfile, appConfig = appState.app
 
 export function getAuthorAvatarUrl(authorProfile) {
   if (!authorProfile) return '';
-  return sanitizeAvatarUrl(authorProfile.authority_avatar_url) || sanitizeAvatarUrl(authorProfile.avatar_url);
+  if (isAuthorityRole(authorProfile.role)) {
+    return sanitizeAvatarUrl(authorProfile.authority_avatar_url) || sanitizeAvatarUrl(authorProfile.avatar_url);
+  }
+  return sanitizeAvatarUrl(authorProfile.avatar_url);
 }
 
 function formatAuthorityTitleText(roleCode) {
   if (roleCode === 'CR') return 'CR • Class Representative';
-  if (roleCode === 'ACR') return 'ACR • Assistant CR';
+  if (roleCode === 'ACR') return 'ACR • Assistant Class Representative';
   if (roleCode === 'BR') return 'BR • Batch Representative';
-  return `${roleCode} • Class Authority`;
+  return `${roleCode} • Nāyakaḥ`;
 }
 
 export function getAuthorDisplayIdentity(authorProfile, appConfig = appState.appConfig) {
@@ -759,6 +811,35 @@ export async function loadNayakaPublicProfiles(forceRefresh = false) {
 export async function loadProfilesCache(forceRefresh = false) {
   if (!supabase) return appState.profilesById;
   if (!forceRefresh && Object.keys(appState.profilesById).length > 0) {
+    return appState.profilesById;
+  }
+
+  // Privacy: Level 1 students load ONLY non-PII public profiles + own profile
+  if (!isLevel2Unlocked() && !isAuthorityRole(appState.profile?.role)) {
+    appState.profilesById = {};
+    if (appState.profile?.id) {
+      appState.profilesById[appState.profile.id] = {
+        ...appState.profile,
+        batch: appState.batchesById[appState.profile.batch_id] || ''
+      };
+    }
+    try {
+      const { data: pubData, error: pubErr } = await supabase.rpc('get_public_directory_profiles');
+      if (!pubErr && Array.isArray(pubData)) {
+        pubData.forEach((p) => {
+          if (p.id === appState.profile?.id) return;
+          appState.profilesById[p.id] = {
+            ...p,
+            batch: appState.batchesById[p.batch_id] || ''
+          };
+        });
+      } else {
+        await loadNayakaPublicProfiles(forceRefresh);
+      }
+    } catch {
+      await loadNayakaPublicProfiles(forceRefresh);
+    }
+    await loadNayakaPublicProfiles(forceRefresh);
     return appState.profilesById;
   }
 
