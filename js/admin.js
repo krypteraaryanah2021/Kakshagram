@@ -35,6 +35,9 @@ import {
   extractShareableFile,
   uploadSharedFileToClassDocs
 } from './share.js';
+import { parseMusicMeta } from './v2_features.js';
+
+let lastUploadedExtractedText = '';
 
 let adminTabMode = 'pending'; // 'pending' | 'directory' | 'trackers'
 let adminBatchFilter = 'ALL';
@@ -77,16 +80,20 @@ function setCreateTypeUI(type) {
   });
 
   const isReel = type === 'reel';
-  const isPost = type === 'post';
+  const isAssignment = type === 'assignment';
+  const isPostOrAssign = type === 'post' || isAssignment;
   document.getElementById('create-batch-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-body-group')?.classList.toggle('hidden', isReel);
-  document.getElementById('create-carousel-slides-wrap')?.classList.toggle('hidden', !isPost);
-  document.getElementById('create-description-group')?.classList.toggle('hidden', !isPost);
-  document.getElementById('create-share-attach-box')?.classList.toggle('hidden', !isPost);
+  document.getElementById('create-carousel-slides-wrap')?.classList.toggle('hidden', !isPostOrAssign);
+  document.getElementById('create-description-group')?.classList.toggle('hidden', !isPostOrAssign);
+  document.getElementById('create-share-attach-box')?.classList.toggle('hidden', !isPostOrAssign);
   document.getElementById('create-drive-group')?.classList.toggle('hidden', isReel);
   document.getElementById('create-image-group')?.classList.toggle('hidden', isReel);
-  document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel);
-  document.getElementById('create-deadline-group')?.classList.toggle('hidden', !isPost);
+  document.getElementById('create-cta-row')?.classList.toggle('hidden', isReel || isAssignment);
+  document.getElementById('create-assignment-meta-row')?.classList.toggle('hidden', !isAssignment);
+  document.getElementById('create-assignment-ctas-wrap')?.classList.toggle('hidden', !isAssignment);
+  document.getElementById('create-music-wrap')?.classList.toggle('hidden', !type || type !== 'post');
+  document.getElementById('create-deadline-group')?.classList.toggle('hidden', !isPostOrAssign);
   document.getElementById('create-youtube-group')?.classList.toggle('hidden', !isReel);
 
   const bodyInput = document.getElementById('create-body');
@@ -765,6 +772,15 @@ async function handleStoryCreateSubmit(event) {
       if (error) throw error;
       showToast('Story updated!', 'success');
     } else {
+      const storyMusicUrl = (document.getElementById('story-music-url')?.value || '').trim();
+      const storyMusicMeta = storyMusicUrl
+        ? parseMusicMeta(
+            storyMusicUrl,
+            document.getElementById('story-music-title')?.value || '',
+            document.getElementById('story-music-artist')?.value || '',
+            0
+          )
+        : null;
       const payload = {
         author_id: appState.profile.id,
         title,
@@ -773,6 +789,8 @@ async function handleStoryCreateSubmit(event) {
         image_url: imageUrl,
         batch_id: batchId,
         is_story: true,
+        post_kind: 'story',
+        music_meta: storyMusicMeta,
         expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
         semester: getActiveSemesterLabel(),
         is_archived: false
@@ -834,7 +852,8 @@ async function handleCreateSubmit(event) {
       return;
     }
 
-    // Notice Post or 24h Story
+    // Notice Post or Assignment
+    const isAssignment = contentType === 'assignment';
     const batchCode = document.getElementById('create-batch').value;
     const batchId = batchCode === 'ALL' ? null : (appState.batchesByCode[batchCode] ?? null);
     const instructions = document.getElementById('create-body').value.trim();
@@ -846,8 +865,40 @@ async function handleCreateSubmit(event) {
     const ctaLabel = document.getElementById('create-cta-label').value.trim() || null;
     const rawCtaUrl = document.getElementById('create-cta-url').value.trim();
     const ctaUrl = rawCtaUrl ? sanitizeExternalUrl(rawCtaUrl) : null;
-    const rawDeadline = document.getElementById('create-deadline-at').value;
-    const deadlineAt = (contentType === 'post' && rawDeadline) ? new Date(rawDeadline).toISOString() : null;
+
+    // IST Deadline: if date is set and time is blank, default strictly to 23:59 IST (never 00:00)
+    const rawDate = (document.getElementById('create-deadline-date')?.value || '').trim();
+    const rawTime = (document.getElementById('create-deadline-time')?.value || '').trim();
+    let deadlineAt = null;
+    if (rawDate) {
+      const safeTime = rawTime && /^\d{2}:\d{2}$/.test(rawTime) ? rawTime : '23:59';
+      const parsedIst = new Date(`${rawDate}T${safeTime}:00+05:30`);
+      if (!Number.isNaN(parsedIst.getTime())) deadlineAt = parsedIst.toISOString();
+    }
+
+    const assignmentType = isAssignment ? (document.getElementById('create-assignment-type')?.value || 'Lab') : null;
+    const submissionFormat = isAssignment ? (document.getElementById('create-submission-format')?.value || 'PDF (GCR)') : null;
+
+    const ctaLinksArr = [];
+    if (isAssignment) {
+      const reelU = sanitizeExternalUrl(document.getElementById('create-cta-reel')?.value || '');
+      const refU = sanitizeExternalUrl(document.getElementById('create-cta-ref')?.value || '');
+      const pdfU = sanitizeExternalUrl(document.getElementById('create-cta-written-pdf')?.value || '');
+      if (reelU) ctaLinksArr.push({ label: 'Reel', url: reelU });
+      if (refU) ctaLinksArr.push({ label: 'Reference Material', url: refU });
+      if (pdfU) ctaLinksArr.push({ label: 'Written Reference (PDF)', url: pdfU });
+    }
+
+    // Music strictly disabled on Assignments
+    const rawMusicUrl = !isAssignment ? (document.getElementById('create-music-url')?.value || '').trim() : '';
+    const musicMeta = !isAssignment && rawMusicUrl
+      ? parseMusicMeta(
+          rawMusicUrl,
+          document.getElementById('create-music-title')?.value || '',
+          document.getElementById('create-music-artist')?.value || '',
+          document.getElementById('create-music-start')?.value || 0
+        )
+      : null;
 
     if (rawDrive && !driveUrl) {
       showToast('Drive URL must start with https:// or http://.', 'error');
@@ -879,10 +930,10 @@ async function handleCreateSubmit(event) {
       return;
     }
 
-    const extraSlidesRaw = contentType === 'post' ? collectExtraSlidesInputs() : [];
+    const extraSlidesRaw = (contentType === 'post' || contentType === 'assignment') ? collectExtraSlidesInputs() : [];
     const extraSlidesValid = extraSlidesRaw.filter((s) => s.title || s.instructions);
     const slidesJson =
-      contentType === 'post' && extraSlidesValid.length > 0
+      (contentType === 'post' || contentType === 'assignment') && extraSlidesValid.length > 0
         ? [{ title, instructions }, ...extraSlidesValid]
         : null;
 
@@ -901,14 +952,21 @@ async function handleCreateSubmit(event) {
         cta_url: ctaUrl,
         link_url: ctaUrl,
         deadline_at: deadlineAt,
-        batch_id: batchId
+        batch_id: batchId,
+        post_kind: isAssignment ? 'assignment' : 'notice',
+        assignment_type: assignmentType,
+        submission_format: submissionFormat,
+        cta_links: ctaLinksArr,
+        music_meta: isAssignment ? null : musicMeta
       };
+      if (lastUploadedExtractedText) updatePayload.extracted_text = lastUploadedExtractedText;
       const { error } = await updatePostWithFallback(postId, updatePayload);
       if (error) {
         console.error('Posts update error:', error.message, error.details);
         throw error;
       }
 
+      lastUploadedExtractedText = '';
       showToast('Updated successfully!', 'success');
     } else {
       const postPayload = {
@@ -927,6 +985,12 @@ async function handleCreateSubmit(event) {
         deadline_at: deadlineAt,
         batch_id: batchId,
         is_story: false,
+        post_kind: isAssignment ? 'assignment' : 'notice',
+        assignment_type: assignmentType,
+        submission_format: submissionFormat,
+        cta_links: ctaLinksArr,
+        extracted_text: lastUploadedExtractedText || null,
+        music_meta: isAssignment ? null : musicMeta,
         expires_at: null,
         semester: getActiveSemesterLabel(),
         is_archived: false
@@ -938,7 +1002,8 @@ async function handleCreateSubmit(event) {
         throw error;
       }
 
-      showToast('Notice published!', 'success');
+      lastUploadedExtractedText = '';
+      showToast(isAssignment ? 'Assignment published!' : 'Notice published!', 'success');
     }
 
     closeModal('modal-create');

@@ -47,6 +47,7 @@ import {
   renderPostCardHtml
 } from './feed.js';
 import { renderNoticesAndResultsTab, renderProfileUserPostsGrid } from './profile_3tab_notices.js';
+import { renderDmListV2 } from './inbox_v2_helpers.js';
 
 let authorityTaskFilter = 'all';
 let inboxMode = 'authority'; // 'authority' | 'student'
@@ -412,27 +413,10 @@ async function updateTaskStatus(taskId, status) {
 }
 
 function updateInboxModeUI() {
-  const role = appState.profile?.role;
-  const authority = isLevel2Unlocked() && isAuthorityRole(role);
-
-  const switcher = document.getElementById('inbox-role-switcher');
-  const authSection = document.getElementById('inbox-authority-section');
-  const studentSection = document.getElementById('inbox-student-section');
-
-  if (!authority) {
-    switcher?.classList.add('hidden');
-    authSection?.classList.add('hidden');
-    studentSection?.classList.remove('hidden');
-    return;
-  }
-
-  switcher?.classList.remove('hidden');
-  authSection?.classList.toggle('hidden', inboxMode !== 'authority');
-  studentSection?.classList.toggle('hidden', inboxMode !== 'student');
-
-  switcher?.querySelectorAll('[data-inbox-mode]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.inboxMode === inboxMode);
-  });
+  // Replace clunky Bucket List dump with clean 2-way DMs for everyone
+  document.getElementById('inbox-role-switcher')?.classList.add('hidden');
+  document.getElementById('inbox-authority-section')?.classList.add('hidden');
+  document.getElementById('inbox-student-section')?.classList.remove('hidden');
 }
 
 function renderChatSemesterControls() {
@@ -445,15 +429,21 @@ function renderChatSemesterControls() {
   const viewing = getViewingSemesterLabel();
   const semesters = getAvailableSemesters();
   const readOnly = isViewingReadOnlySemester();
+  const isUpcomingSem = (sem) => /semester\s*4/i.test(sem) || /upcoming/i.test(sem);
 
   if (labelEl) {
-    labelEl.textContent = viewing === active ? viewing : `${viewing} (Archive)`;
+    labelEl.textContent =
+      viewing === active
+        ? viewing
+        : isUpcomingSem(viewing)
+        ? `${viewing} (Upcoming)`
+        : `${viewing} (Archive)`;
   }
 
   if (selectEl) {
     selectEl.innerHTML = semesters
       .map((sem) => {
-        const suffix = sem === active ? ' (Active)' : ' (Archive)';
+        const suffix = sem === active ? ' (Active)' : isUpcomingSem(sem) ? ' (Upcoming)' : ' (Archive)';
         return `<option value="${escapeHtml(sem)}" ${sem === viewing ? 'selected' : ''}>${escapeHtml(sem + suffix)}</option>`;
       })
       .join('');
@@ -462,7 +452,7 @@ function renderChatSemesterControls() {
   if (dropdownEl) {
     dropdownEl.innerHTML = semesters
       .map((sem) => {
-        const suffix = sem === active ? ' (Active)' : ' (Archive)';
+        const suffix = sem === active ? ' (Active)' : isUpcomingSem(sem) ? ' (Upcoming)' : ' (Archive)';
         return `<button type="button" class="chat-semester-option ${sem === viewing ? 'active' : ''}" data-sem-choice="${escapeHtml(sem)}">${escapeHtml(sem + suffix)}</button>`;
       })
       .join('');
@@ -476,17 +466,12 @@ function renderChatSemesterControls() {
         setViewingSemesterLabel(chosen);
         appState.loadedTabs.clear();
         renderChatSemesterControls();
-        if (isViewingReadOnlySemester()) {
-          showToast(`Switched to read-only archive (${chosen}).`, 'info');
-        } else {
-          showToast(`Back on active semester (${chosen}).`, 'success');
-        }
         await loadInboxTab();
       });
     });
   }
 
-  readonlyBanner?.classList.toggle('hidden', !readOnly);
+  readonlyBanner?.classList.add('hidden');
 }
 
 function renderChatResourceResults() {
@@ -655,7 +640,7 @@ export async function loadInboxTab() {
       cachedAuthorityTasks = [];
     }
 
-    renderAuthorityDmList();
+    await renderDmListV2(document.getElementById('inbox-dm-list'));
     if (
       activeDmRole &&
       (!document.getElementById('modal-dm-chat')?.classList.contains('hidden') || window.innerWidth >= 1024)

@@ -13,54 +13,60 @@ const IST_SHORT_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 /**
  * Returns the active timetable target date/day in IST (UTC+5:30).
- * Switches to tomorrow at 18:00 IST; if target day lands on Sunday, shifts to Monday.
+ * Switches to tomorrow at 19:00 IST (7:00 PM IST); if target day lands on Sunday, shifts to Monday.
  */
 export function getActiveTimetableDateIST(referenceDate = new Date()) {
   const utcMs = referenceDate.getTime() + referenceDate.getTimezoneOffset() * 60000;
   const istNow = new Date(utcMs + 330 * 60000);
 
   const hourIST = istNow.getHours();
-  const isAfter6PmIST = hourIST >= 18;
+  const isAfter7PmIST = hourIST >= 19;
   const dayIndexIST = istNow.getDay(); // 0=Sun..6=Sat
+  const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   let targetDayIndex = dayIndexIST;
-  let noteTagLabel = '';
+  let relLabel = 'Today';
 
-  if (!isAfter6PmIST) {
+  if (!isAfter7PmIST) {
     if (dayIndexIST === 0) {
       targetDayIndex = 1;
-      noteTagLabel = 'Next • Mon';
+      relLabel = 'Next';
     } else {
       targetDayIndex = dayIndexIST;
-      noteTagLabel = `Today • ${IST_SHORT_DAYS[targetDayIndex]}`;
+      relLabel = 'Today';
     }
   } else {
     const tomorrowIdx = (dayIndexIST + 1) % 7;
     if (tomorrowIdx === 0) {
       targetDayIndex = 1;
-      noteTagLabel = 'Next • Mon';
+      relLabel = 'Next';
     } else {
       targetDayIndex = tomorrowIdx;
-      noteTagLabel = `Tomorrow • ${IST_SHORT_DAYS[targetDayIndex]}`;
+      relLabel = 'Tomorrow';
     }
   }
 
   const deltaDays =
-    targetDayIndex === dayIndexIST && !isAfter6PmIST
+    targetDayIndex === dayIndexIST && !isAfter7PmIST
       ? 0
       : ((targetDayIndex - dayIndexIST + 7) % 7 || 7);
 
   const targetIstDate = new Date(istNow.getFullYear(), istNow.getMonth(), istNow.getDate() + deltaDays);
   const pad = (n) => String(n).padStart(2, '0');
   const targetDateKey = `${targetIstDate.getFullYear()}-${pad(targetIstDate.getMonth() + 1)}-${pad(targetIstDate.getDate())}`;
+  const shortDateLabel = `${targetIstDate.getDate()} ${monthNames[targetIstDate.getMonth()]}`;
+  const noteTagLabel = `${relLabel} · ${shortDateLabel}`;
 
   return {
     targetDateKey,
     targetDayIndex,
     targetDayName: IST_DAYS[targetDayIndex],
     targetShortDay: IST_SHORT_DAYS[targetDayIndex],
+    shortDateLabel,
+    relLabel,
     noteTagLabel,
-    isAfter6PmIST
+    isAfter7PmIST,
+    isAfter6PmIST: isAfter7PmIST
   };
 }
 

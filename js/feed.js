@@ -37,6 +37,11 @@ import { switchTab } from './auth.js';
 import { openCreateModal, openLiveUpdateModal, openReelCreateModal, openStoryCreateModal } from './admin.js';
 import { openProfileSavedTab } from './inbox.js';
 import { getActiveTimetableDateIST } from './app_ux_helpers.js';
+import { renderMusicEmbedCardHtml, refreshUnreadBadges } from './v2_features.js';
+
+let cachedStoryReadIds = new Set();
+let cachedTimetableReadToken = '';
+let cachedArchivedReels = [];
 
 const VIEWED_INSTANTS_STORAGE_KEY = 'kakshagram_viewed_instants_v1';
 const REEL_LIKES_STORAGE_KEY = 'kakshagram_reel_likes_v1';
@@ -347,6 +352,30 @@ function buildSmartInstants() {
   return instants;
 }
 
+function computeTimetableVersionToken(rows, targetDateKey) {
+  const maxUpdated = (rows || []).reduce((acc, r) => {
+    const t = r?.updated_at ? String(r.updated_at) : '';
+    return t > acc ? t : acc;
+  }, '');
+  return `${targetDateKey}|${(rows || []).length}|${maxUpdated}`;
+}
+
+function findNextScheduledClass(myBatchId, targetSem, fromDayName) {
+  const order = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const startIdx = Math.max(0, order.indexOf(fromDayName));
+  for (let offset = 1; offset <= 6; offset += 1) {
+    const day = order[(startIdx + offset) % 6];
+    const match = cachedBatchTimetable.find(
+      (s) =>
+        (s.semester || 'SY-C Semester 3') === targetSem &&
+        s.day_of_week === day &&
+        (s.batch_id === null || s.batch_id === undefined || s.batch_id === myBatchId)
+    );
+    if (match) return `${day} · ${match.time_slot} · ${match.subject}`;
+  }
+  return '';
+}
+
 function buildDailyTimetableCircularNote() {
   const { targetDateKey, targetDayName, noteTagLabel } = getActiveTimetableDateIST();
 
@@ -361,17 +390,23 @@ function buildDailyTimetableCircularNote() {
       (s.batch_id === null || s.batch_id === undefined || s.batch_id === myBatchId)
   );
 
-  const viewedKey = `tt_daily:${batchCode}:${targetSem}:${targetDateKey}:${targetDayName}`;
-  const isViewed = isInstantViewed(viewedKey);
+  const versionToken = computeTimetableVersionToken(rows, targetDateKey);
+  const viewedKey = `tt_daily:${batchCode}:${targetSem}:${versionToken}`;
+  const isViewed = cachedTimetableReadToken === versionToken || isInstantViewed(viewedKey);
+  const nextClassText = rows.length ? '' : findNextScheduledClass(myBatchId, targetSem, targetDayName);
   const firstPreview = rows[0] ? `${rows[0].time_slot} ${rows[0].subject}` : 'No classes';
 
   return {
     key: viewedKey,
+    targetDateKey,
+    versionToken,
     isViewed,
     noteTagLabel,
+    headerLabel: `${noteTagLabel} · ${batchCode}`,
     targetDayName,
     batchCode,
     rows,
+    nextClassText,
     bubbleText: `${noteTagLabel}: ${firstPreview}`
   };
 }
@@ -581,121 +616,167 @@ export async function renderInboxInstantsBar(forceRefresh = false) {
     }
   }
 
-  const dailyTtNote = buildDailyTimetableCircularNote();
-  const ttRingColor = dailyTtNote.isViewed ? '#475569' : '#FF9933';
-  const ttNoteHtml = `
-    <button id="btn-inbox-timetable-note" class="ig-note-item" type="button" role="listitem" aria-label="${escapeHtml(dailyTtNote.noteTagLabel)} Timetable">
-      <div class="ig-note-bubble">${escapeHtml(dailyTtNote.noteTagLabel)}</div>
-      <div class="ig-note-avatar-wrap" style="border-color: ${ttRingColor}; border-width: 2.5px;">
-        <span style="font-size: 20px;">📅</span>
-        <span class="ig-note-pos-badge" style="background: ${dailyTtNote.isViewed ? '#475569' : '#FF9933'}; color: ${dailyTtNote.isViewed ? '#f8fafc' : '#111827'};">${escapeHtml(dailyTtNote.batchCode)}</span>
-      </div>
-      <span class="ig-note-label">${escapeHtml(dailyTtNote.noteTagLabel)}</span>
-    </button>
-  `;
-
-  cachedInstants = buildSmartInstants();
-  const liveNotesHtml = getLiveLectureNotesHtml();
-  const instantsHtml = cachedInstants
-    .map((instant, idx) => {
-      const rep = findRepresentativeForNotes('CR');
-      const repAvatar = getAuthorAvatarUrl(rep);
-      const repRole = rep?.role || 'CR';
-      return `
-        <button class="ig-note-item" type="button" data-instant-index="${idx}" role="listitem" aria-label="${escapeHtml(instant.barLabel)}">
-          <div class="ig-note-bubble">${escapeHtml(instant.slides?.[0]?.title || instant.barLabel)}</div>
-          <div class="ig-note-avatar-wrap" style="border-color: #38bdf8;">
-            ${repAvatar ? `<img src="${escapeHtml(repAvatar)}" alt="${escapeHtml(repRole)}" referrerpolicy="no-referrer" />` : escapeHtml(instant.badgeText)}
-            <span class="ig-note-pos-badge">${escapeHtml(repRole)}</span>
-          </div>
-          <span class="ig-note-label">${escapeHtml(instant.barLabel)}</span>
-        </button>
-      `;
-    })
-    .join('');
-
-  bar.innerHTML = ttNoteHtml + liveNotesHtml + instantsHtml;
-  document.getElementById('btn-open-live-update')?.addEventListener('click', openLiveUpdateModal);
-  document.getElementById('btn-inbox-timetable-note')?.addEventListener('click', () => {
-    markInstantViewed(dailyTtNote.key);
-    activeViewerHighlight = null;
-    viewerIsInstant = true;
-    viewerInstantKey = null; // Never hide on close; persists in muted slate #475569
-    viewerSlides = [
-      {
-        isInstant: true,
-        instantType: 'timetable',
-        headerRole: `${dailyTtNote.noteTagLabel} (${dailyTtNote.batchCode})`,
-        headerAvatarText: '📅',
-        created_at: new Date().toISOString(),
-        title: `${dailyTtNote.noteTagLabel} · ${dailyTtNote.targetDayName} (${dailyTtNote.batchCode})`,
-        rows: dailyTtNote.rows
-      }
-    ];
-    viewerIndex = 0;
-    renderViewerSlide();
-    openModal('modal-story');
-    renderInboxInstantsBar(false);
-  });
-  bindInstantRingClicks(bar);
+  // Notes row in #inbox is now dedicated ONLY to active 24h Nāyakāḥ notes (Timetable moved to Home Stories bar).
+  const notesSection = document.getElementById('inbox-notes-section');
+  const meIsNayaka = isLevel2Unlocked() && hasAuthorityFlag('can_story');
+  const { openInboxNotesV2 } = await import('./inbox_v2_helpers.js');
+  await openInboxNotesV2(bar, notesSection, meIsNayaka);
 }
 
-/* ==================== STORIES BAR & 9:16 VIEWER ==================== */
+/* ==================== STORIES BAR & 9:16 VIEWER (Fixed Order) ==================== */
+
+async function syncStoryReadFromDb() {
+  if (!supabase || !appState.profile) return;
+  const { targetDateKey } = getActiveTimetableDateIST();
+  try {
+    const [srRes, trRes] = await Promise.all([
+      supabase.from('story_reads').select('story_id').eq('user_id', appState.profile.id),
+      supabase.from('timetable_reads').select('version_token').eq('user_id', appState.profile.id).eq('effective_date', targetDateKey).maybeSingle()
+    ]);
+    if (!srRes.error && Array.isArray(srRes.data)) {
+      cachedStoryReadIds = new Set(srRes.data.map((r) => Number(r.story_id)));
+    }
+    if (!trRes.error && trRes.data?.version_token) {
+      cachedTimetableReadToken = trRes.data.version_token;
+    }
+  } catch {
+    // Non-fatal if migration pending
+  }
+}
+
+async function markStoryReadInDb(storyId) {
+  if (!storyId || !supabase || !appState.profile) return;
+  cachedStoryReadIds.add(Number(storyId));
+  try {
+    await supabase.from('story_reads').upsert({ user_id: appState.profile.id, story_id: Number(storyId) });
+  } catch {
+    // Non-fatal
+  }
+}
+
+async function markTimetableReadInDb(targetDateKey, versionToken) {
+  cachedTimetableReadToken = versionToken;
+  if (!supabase || !appState.profile) return;
+  try {
+    await supabase.from('timetable_reads').upsert({
+      user_id: appState.profile.id,
+      effective_date: targetDateKey,
+      version_token: versionToken,
+      read_at: new Date().toISOString()
+    });
+  } catch {
+    // Non-fatal
+  }
+}
 
 function renderStoriesBar() {
   const bar = document.getElementById('stories-bar');
   if (!bar) return;
 
   const canPostStory = isLevel2Unlocked() && hasAuthorityFlag('can_story');
-  const myAvatarUrl = isLevel2Unlocked()
-    ? getAuthorAvatarUrl(appState.profile)
-    : sanitizeAvatarUrl(appState.profile?.avatar_url);
-  const myInitials = getInitials(appState.profile?.full_name || 'You');
+  const myBatchId = appState.profile?.batch_id;
+  const dailyTt = buildDailyTimetableCircularNote();
 
-  const yourStoryHtml = `
-    <button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Your story">
-      <div class="story-ring story-ring-add">
-        <div class="story-avatar">
-          ${myAvatarUrl ? `<img src="${escapeHtml(myAvatarUrl)}" alt="Your story" />` : escapeHtml(myInitials)}
-        </div>
-        ${canPostStory ? `<span class="story-add-badge" aria-hidden="true">+</span>` : ''}
+  // Fixed order: 1. Timetable -> 2. CR -> 3. ACR -> 4. BR (do NOT reorder when seen)
+  const roleRank = (role) => (role === 'CR' ? 2 : role === 'ACR' ? 3 : role === 'BR' ? 4 : 5);
+  const visibleStories = [...cachedStories]
+    .filter((s) => isLevel2Unlocked() || s.batch_id === null || s.batch_id === myBatchId)
+    .sort((a, b) => {
+      const ra = roleRank(a.profiles?.role);
+      const rb = roleRank(b.profiles?.role);
+      if (ra !== rb) return ra - rb;
+      return new Date(b.created_at) - new Date(a.created_at);
+    });
+
+  // 1. Timetable Tile (with + corner badge for Nāyakāḥ story upload on own avatar slot)
+  const ttTileHtml = `
+    <button id="btn-home-timetable-story" class="story-item" type="button" role="listitem" aria-label="Timetable">
+      <div class="story-ring ${dailyTt.isViewed ? 'is-seen' : 'is-unseen-nayaka'}">
+        <div class="story-avatar" style="font-size:18px;font-weight:800;">TT</div>
       </div>
-      <span class="story-label">Your story</span>
+      <span class="story-label">${escapeHtml(dailyTt.noteTagLabel)}</span>
     </button>
   `;
 
-  const storiesHtml = cachedStories
-    .map((story, idx) => {
+  const uploadTileHtml = canPostStory
+    ? `<button id="btn-add-story-ring" class="story-item" type="button" role="listitem" aria-label="Add story">
+        <div class="story-ring story-ring-add">
+          <div class="story-avatar">
+            ${getAuthorAvatarUrl(appState.profile) ? `<img src="${escapeHtml(getAuthorAvatarUrl(appState.profile))}" alt="Your story" />` : escapeHtml(getInitials(appState.profile?.full_name || 'You'))}
+          </div>
+          <span class="story-add-badge" aria-hidden="true">+</span>
+        </div>
+        <span class="story-label">Your story</span>
+      </button>`
+    : '';
+
+  const storiesHtml = visibleStories
+    .map((story) => {
+      const rawIdx = cachedStories.findIndex((s) => s.id === story.id);
       const identity = getAuthorDisplayIdentity(story.profiles, appState.appConfig);
       const avatarUrl = identity.avatarUrl;
-      const ringLabel = identity.roleBadge || 'CR';
+      const roleShort = story.profiles?.role || identity.roleBadge || 'CR';
+      const label =
+        roleShort === 'CR'
+          ? 'Kakṣānāyakaḥ'
+          : roleShort === 'ACR'
+          ? 'Upakakṣānāyakaḥ'
+          : roleShort === 'BR'
+          ? `Gaṇanāyakaḥ`
+          : identity.roleBadge;
+      const isSeen = cachedStoryReadIds.has(Number(story.id));
 
       return `
-        <button class="story-item" type="button" data-story-index="${idx}" role="listitem" aria-label="View ${escapeHtml(ringLabel)} story">
-          <div class="story-ring">
+        <button class="story-item" type="button" data-story-index="${rawIdx}" role="listitem" aria-label="View ${escapeHtml(label)} story">
+          <div class="story-ring ${isSeen ? 'is-seen' : 'is-unseen-nayaka'}">
             <div class="story-avatar">
-              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(ringLabel)}" referrerpolicy="no-referrer" />` : escapeHtml(ringLabel)}
+              ${avatarUrl ? `<img src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(label)}" referrerpolicy="no-referrer" />` : escapeHtml(roleShort)}
             </div>
           </div>
-          <span class="story-label">${escapeHtml(ringLabel)}</span>
+          <span class="story-label">${escapeHtml(label)}</span>
         </button>
       `;
     })
     .join('');
 
-  bar.innerHTML = yourStoryHtml + storiesHtml;
+  bar.innerHTML = ttTileHtml + uploadTileHtml + storiesHtml;
+
+  document.getElementById('btn-home-timetable-story')?.addEventListener('click', async () => {
+    markInstantViewed(dailyTt.key);
+    await markTimetableReadInDb(dailyTt.targetDateKey, dailyTt.versionToken);
+    activeViewerHighlight = null;
+    viewerIsInstant = true;
+    viewerInstantKey = null;
+    viewerSlides = [
+      {
+        isInstant: true,
+        instantType: 'timetable',
+        headerRole: dailyTt.headerLabel,
+        headerAvatarText: 'TT',
+        created_at: new Date().toISOString(),
+        title: dailyTt.targetDayName,
+        batchCode: dailyTt.batchCode,
+        rows: dailyTt.rows,
+        nextClassText: dailyTt.nextClassText
+      }
+    ];
+    viewerIndex = 0;
+    renderViewerSlide();
+    openModal('modal-story');
+    renderStoriesBar();
+  });
 
   document.getElementById('btn-add-story-ring')?.addEventListener('click', () => {
-    if (isLevel2Unlocked() && hasAuthorityFlag('can_story')) {
-      openStoryCreateModal();
-    } else {
-      switchTab('profile');
-    }
+    openStoryCreateModal();
   });
 
   bar.querySelectorAll('[data-story-index]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      openUserStoryViewer(Number(btn.dataset.storyIndex));
+    btn.addEventListener('click', async () => {
+      const idx = Number(btn.dataset.storyIndex);
+      const st = cachedStories[idx];
+      if (st?.id) await markStoryReadInDb(st.id);
+      openUserStoryViewer(idx);
+      renderStoriesBar();
     });
   });
 }
@@ -866,10 +947,10 @@ function renderViewerSlide() {
 
     if (metaEl) {
       metaEl.innerHTML = `
-        <div class="story-header-avatar">${escapeHtml(slide.headerAvatarText || '⚡')}</div>
+        <div class="story-header-avatar">${escapeHtml(slide.headerAvatarText || 'TT')}</div>
         <div class="story-header-text">
           <strong>${escapeHtml(slide.headerRole)}</strong>
-          <span class="story-header-time">${escapeHtml(formatCompactTimeAgo(slide.created_at))}</span>
+          ${slide.instantType === 'timetable' ? '' : `<span class="story-header-time">${escapeHtml(formatCompactTimeAgo(slide.created_at))}</span>`}
         </div>
       `;
     }
@@ -909,27 +990,43 @@ function renderViewerSlide() {
           </div>
         `;
       } else if (slide.instantType === 'timetable') {
+        const rows = Array.isArray(slide.rows) ? slide.rows : [];
         bodyEl.innerHTML = `
-          <div class="story-viewer-title">${escapeHtml(slide.title)}</div>
-          ${
-            slide.rows && slide.rows.length
-              ? `<div class="story-instant-list">
-                  ${slide.rows
-                    .map(
-                      (slot) => `
-                      <div class="story-instant-item">
-                        <div class="story-instant-item-top">
-                          <strong>${escapeHtml(slot.subject)}</strong>
-                          <span class="tt-room">Room ${escapeHtml(slot.room_no)}</span>
-                        </div>
-                        <div class="post-subline">${escapeHtml(slot.time_slot)}</div>
-                      </div>
-                    `
-                    )
-                    .join('')}
-                </div>`
-              : `<div class="story-holiday-card"><div class="story-holiday-heading">No Classes</div><p class="muted-text">No timetable entries scheduled.</p></div>`
-          }
+          <div class="tt-poster-card">
+            <div class="tt-poster-header">
+              <strong style="font-size:15px;letter-spacing:0.04em;">SY-C · TIMETABLE</strong>
+              <span style="font-size:13px;font-weight:700;color:#4b5563;">${escapeHtml(slide.title)}</span>
+            </div>
+            ${
+              rows.length
+                ? `<table class="tt-poster-table">
+                    <thead>
+                      <tr><th>Time</th><th>Subject</th><th>Room</th></tr>
+                    </thead>
+                    <tbody>
+                      ${rows
+                        .map((slot) => {
+                          const subMeta = [slot.entry_type, slot.faculty_name].filter(Boolean).join(' · ');
+                          return `
+                            <tr>
+                              <td style="white-space:nowrap;font-weight:600;">${escapeHtml(slot.time_slot)}</td>
+                              <td>
+                                <strong>${escapeHtml(slot.subject)}</strong>
+                                ${subMeta ? `<span class="tt-poster-sub">${escapeHtml(subMeta)}</span>` : ''}
+                              </td>
+                              <td style="white-space:nowrap;font-weight:600;">${escapeHtml(slot.room_no)}</td>
+                            </tr>`;
+                        })
+                        .join('')}
+                    </tbody>
+                  </table>`
+                : `<div class="tt-poster-empty">
+                    <strong style="font-size:20px;color:#111827;">No Classes</strong>
+                    <p style="font-size:13px;color:#6b7280;">No timetable entries scheduled.</p>
+                    ${slide.nextClassText ? `<p style="font-size:12px;color:#374151;margin-top:16px;padding-top:12px;border-top:1px solid #e5e7eb;width:100%;">Next class: ${escapeHtml(slide.nextClassText)}</p>` : ''}
+                  </div>`
+            }
+          </div>
         `;
       }
     }
@@ -981,6 +1078,7 @@ function renderViewerSlide() {
           }
         </div>
         ${slide.title ? `<div class="story-oneliner">${escapeHtml(slide.title)}</div>` : ''}
+        ${slide.music_meta ? renderMusicEmbedCardHtml(slide.music_meta) : ''}
       `;
     }
 
@@ -2155,8 +2253,29 @@ export function renderPostCardHtml(post) {
         slideInstructionsHtml: posterInstructionsHtml
       });
 
+  const isCr3 = isLevel3Unlocked();
+  const isArchivedPost = Boolean(post.is_archived || post.is_manually_archived);
+  const archivedBannerHtml = isArchivedPost
+    ? `<div class="archived-tag-banner">Archived${post.archived_by_name ? ` by ${escapeHtml(post.archived_by_name)}` : ''}${post.archived_at ? ` · ${escapeHtml(new Date(post.archived_at).toLocaleDateString('en-GB'))}` : ''}</div>`
+    : '';
+  const pinnedCtas = Array.isArray(post.cta_links) ? post.cta_links.slice(0, 3) : [];
+  const pinnedCtaStripHtml = pinnedCtas.length
+    ? `<div class="post-cta-strip">
+        ${pinnedCtas
+          .map((c) => {
+            const safe = sanitizeExternalUrl(c?.url);
+            if (!safe) return '';
+            return `<a class="post-cta-chip" href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${escapeHtml(c.label || 'Open Link')} &rsaquo;</a>`;
+          })
+          .join('')}
+      </div>`
+    : '';
+  // Music embed allowed ONLY on normal/event Posts (strictly disabled on Assignments)
+  const musicHtml = post.post_kind !== 'assignment' && post.music_meta ? renderMusicEmbedCardHtml(post.music_meta) : '';
+
   return `
     <article class="post-card" data-post-id="${post.id}">
+      ${archivedBannerHtml}
       <div class="post-header">
         <div class="post-author-wrap">
           <div class="avatar-circle">
@@ -2182,6 +2301,8 @@ export function renderPostCardHtml(post) {
       </div>
 
       ${posterContentHtml}
+      ${pinnedCtaStripHtml}
+      ${musicHtml}
 
       ${
         posterUrl
@@ -2270,10 +2391,11 @@ export function renderPostCardHtml(post) {
         <div class="post-timestamp">${escapeHtml(formatRelativeAgo(post.created_at))}</div>
 
         ${
-          editable
+          editable || isCr3
             ? `<div class="post-actions-row">
-                <button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}" data-id="${post.id}">Edit</button>
-                <button type="button" class="btn btn-danger btn-xs" data-delete-post="${post.id}">Delete</button>
+                ${editable ? `<button type="button" class="btn btn-secondary btn-xs" data-edit-post="${post.id}" data-id="${post.id}">Edit</button>` : ''}
+                ${isCr3 ? `<button type="button" class="btn btn-secondary btn-xs" data-archive-toggle-post="${post.id}" data-archived="${isArchivedPost ? '1' : '0'}">${isArchivedPost ? '⋮ Restore to Feed' : '⋮ Move to Archive'}</button>` : ''}
+                ${editable ? `<button type="button" class="btn btn-danger btn-xs" data-delete-post="${post.id}">Delete</button>` : ''}
               </div>`
             : ''
         }
@@ -2331,6 +2453,66 @@ export function bindPostCardActions(containerEl, postsSource = cachedPosts) {
     btn.addEventListener('click', async () => {
       const id = parsePostIdAttr(btn.dataset.deletePost);
       await deletePostById(id);
+    });
+  });
+
+  containerEl.querySelectorAll('[data-archive-toggle-post]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!isLevel3Unlocked() || !supabase) return;
+      const id = parsePostIdAttr(btn.dataset.archiveTogglePost);
+      const isCurArchived = btn.dataset.archived === '1';
+      const target = postsSource.find((p) => String(p.id) === String(id));
+      if (!isCurArchived) {
+        if (!window.confirm('Move this post to Archive? Upcoming assignments will be removed from Notifications.')) return;
+        setLoading(true);
+        try {
+          const { error } = await supabase
+            .from('posts')
+            .update({
+              is_archived: true,
+              is_manually_archived: true,
+              archived_by: appState.profile.id,
+              archived_by_name: appState.profile.full_name || 'CR',
+              archived_at: new Date().toISOString()
+            })
+            .eq('id', id);
+          if (error) throw error;
+          showToast('Moved to Archive.', 'success');
+          await Promise.all([loadHomeFeed(), loadSearchCatalog()]);
+        } catch (err) {
+          showToast(err.message || 'Could not archive post.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      } else {
+        const isExpiredAssign =
+          target?.deadline_at && new Date(target.deadline_at).getTime() <= Date.now();
+        if (isExpiredAssign) {
+          openRestoreExpiredModal(target);
+          return;
+        }
+        if (!window.confirm('Restore this post to the active feed?')) return;
+        setLoading(true);
+        try {
+          const { error } = await supabase
+            .from('posts')
+            .update({
+              is_archived: false,
+              is_manually_archived: false,
+              archived_by: null,
+              archived_by_name: null,
+              archived_at: null
+            })
+            .eq('id', id);
+          if (error) throw error;
+          showToast('Restored to Feed.', 'success');
+          await Promise.all([loadHomeFeed(), loadSearchCatalog()]);
+        } catch (err) {
+          showToast(err.message || 'Could not restore post.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      }
     });
   });
 
@@ -2392,6 +2574,8 @@ export async function loadHomeFeed() {
   if (!supabase || !appState.profile?.is_approved) return;
 
   const feedList = document.getElementById('feed-list');
+  await loadAppConfigCache();
+  await syncStoryReadFromDb();
   try {
     const nowIso = new Date().toISOString();
     const myBatchId = appState.profile.batch_id;
@@ -2773,6 +2957,11 @@ export async function loadReelsFeed() {
                          <button type="button" class="btn btn-danger btn-xs" data-delete-reel="${reel.id}">Delete</button>`
                       : ''
                   }
+                  ${
+                    isLevel3Unlocked()
+                      ? `<button type="button" class="btn btn-secondary btn-xs" data-archive-reel="${reel.id}">⋮ Archive</button>`
+                      : ''
+                  }
                 </div>
                 <div class="reel-title">${escapeHtml(reel.title)}</div>
                 <div class="reel-meta" style="display:flex;align-items:center;gap:4px;">
@@ -2793,6 +2982,34 @@ export async function loadReelsFeed() {
         `;
       })
       .join('');
+
+    container.querySelectorAll('[data-archive-reel]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!isLevel3Unlocked() || !supabase) return;
+        const id = Number(btn.dataset.archiveReel);
+        if (!window.confirm('Move this Reel to Archive?')) return;
+        setLoading(true);
+        try {
+          const { error } = await supabase
+            .from('reels')
+            .update({
+              is_archived: true,
+              is_manually_archived: true,
+              archived_by: appState.profile.id,
+              archived_by_name: appState.profile.full_name || 'CR',
+              archived_at: new Date().toISOString()
+            })
+            .eq('id', id);
+          if (error) throw error;
+          showToast('Reel moved to Archive.', 'success');
+          await Promise.all([loadReelsFeed(), loadSearchCatalog()]);
+        } catch (err) {
+          showToast(err.message || 'Could not archive reel.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
 
     container.querySelectorAll('[data-like-reel]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -2913,7 +3130,7 @@ function renderSearchFilterLevels() {
           ? Array.from(new Set([...(lvl.options || []), ...subjectsFromPosts]))
           : lvl.options || [];
 
-      const chips = ['ALL', ...opts];
+      const chips = [...opts];
       return `
         <div class="filter-group">
           <span class="filter-label">${escapeHtml(lvl.name)}</span>
@@ -2922,7 +3139,7 @@ function renderSearchFilterLevels() {
               .map(
                 (opt) => `
               <button type="button" class="chip ${selected === opt ? 'active' : ''}" data-filter-lvl="${escapeHtml(id)}" data-filter-val="${escapeHtml(opt)}">
-                ${opt === 'ALL' ? `All ${escapeHtml(lvl.name)}` : id === 'subject' ? `#${escapeHtml(opt)}` : escapeHtml(opt)}
+                ${id === 'subject' ? `#${escapeHtml(opt)}` : escapeHtml(opt)}
               </button>
             `
               )
@@ -2935,7 +3152,10 @@ function renderSearchFilterLevels() {
 
   container.querySelectorAll('[data-filter-lvl]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      activeSearchFilterSelections[btn.dataset.filterLvl] = btn.dataset.filterVal;
+      const lvl = btn.dataset.filterLvl;
+      const val = btn.dataset.filterVal;
+      // Clicking an already-active chip clears the filter (no redundant "All" pill)
+      activeSearchFilterSelections[lvl] = activeSearchFilterSelections[lvl] === val ? 'ALL' : val;
       searchGridPage = 1;
       renderSearchFilterLevels();
       renderSearchResults();
@@ -2957,38 +3177,126 @@ async function openArchivedPostModal(postId) {
   bindPostCardActions(bodyEl, [post]);
 }
 
+function openRestoreExpiredModal(post) {
+  const body = document.getElementById('archive-action-body');
+  if (!body || !post) return;
+  body.innerHTML = `
+    <p class="muted-text">This assignment's deadline has passed. Pick a new deadline or keep it pinned in feed:</p>
+    <div class="form-group">
+      <label for="restore-new-date">New Deadline Date (IST, blank time defaults to 23:59)</label>
+      <div class="form-row">
+        <input id="restore-new-date" type="date" />
+        <input id="restore-new-time" type="time" placeholder="23:59" />
+      </div>
+    </div>
+    <div class="form-row">
+      <button type="button" id="btn-restore-keep-pinned" class="btn btn-secondary btn-sm">Keep pinned in feed</button>
+      <button type="button" id="btn-restore-new-deadline" class="btn btn-primary btn-sm">Restore with Deadline</button>
+    </div>
+  `;
+  openModal('modal-archive-action');
+
+  document.getElementById('btn-restore-keep-pinned')?.addEventListener('click', async () => {
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('posts')
+        .update({
+          is_archived: false,
+          is_manually_archived: false,
+          keep_pinned_in_feed: true,
+          archived_by: null,
+          archived_by_name: null,
+          archived_at: null
+        })
+        .eq('id', post.id);
+      if (error) throw error;
+      closeModal('modal-archive-action');
+      showToast('Restored & pinned in feed.', 'success');
+      await Promise.all([loadHomeFeed(), loadSearchCatalog()]);
+    } catch (err) {
+      showToast(err.message || 'Could not restore.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+
+  document.getElementById('btn-restore-new-deadline')?.addEventListener('click', async () => {
+    const d = (document.getElementById('restore-new-date')?.value || '').trim();
+    const t = (document.getElementById('restore-new-time')?.value || '').trim() || '23:59';
+    if (!d) {
+      showToast('Choose a new date or click "Keep pinned in feed".', 'error');
+      return;
+    }
+    const iso = new Date(`${d}T${t}:00+05:30`).toISOString();
+    setLoading(true);
+    try {
+      const { error } = await supabase
+        .from('posts')
+        .update({
+          is_archived: false,
+          is_manually_archived: false,
+          keep_pinned_in_feed: false,
+          deadline_at: iso,
+          archived_by: null,
+          archived_by_name: null,
+          archived_at: null
+        })
+        .eq('id', post.id);
+      if (error) throw error;
+      closeModal('modal-archive-action');
+      showToast('Restored with new deadline!', 'success');
+      await Promise.all([loadHomeFeed(), loadSearchCatalog()]);
+    } catch (err) {
+      showToast(err.message || 'Could not restore.', 'error');
+    } finally {
+      setLoading(false);
+    }
+  });
+}
+
 export function renderDesktopNotificationsDrawer(containerEl) {
   if (!containerEl) return;
   const myBatchId = appState.profile?.batch_id;
-  const items = [...cachedPosts]
-    .filter((p) => p.batch_id === null || p.batch_id === myBatchId)
-    .slice(0, 15);
+  const nowMs = Date.now();
+  const upcoming = [...cachedPosts]
+    .filter((p) => {
+      if (p.is_archived || p.is_manually_archived) return false;
+      if (p.batch_id !== null && p.batch_id !== myBatchId && !isLevel2Unlocked()) return false;
+      if (!p.deadline_at) return false;
+      return new Date(p.deadline_at).getTime() > nowMs;
+    })
+    .sort((a, b) => new Date(a.deadline_at) - new Date(b.deadline_at));
 
-  if (!items.length) {
+  refreshUnreadBadges({ upcomingDeadlineCount: upcoming.length });
+
+  if (!upcoming.length) {
     containerEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-title">All caught up</div>
-        <p>New notices and urgent 24h deadlines will appear here.</p>
+        <p>Upcoming batch-filtered deadlines will appear here.</p>
       </div>
     `;
     return;
   }
 
-  containerEl.innerHTML = items
+  containerEl.innerHTML = upcoming
     .map((post) => {
-      const identity = getAuthorDisplayIdentity(post.profiles, appState.appConfig);
-      const batchLabel = post.batch_id ? (appState.batchesById[post.batch_id] || 'Batch') : 'ALL';
-      const isUrgent =
-        post.deadline_at &&
-        new Date(post.deadline_at).getTime() > Date.now() &&
-        new Date(post.deadline_at).getTime() - Date.now() <= 24 * 60 * 60 * 1000;
+      const batchLabel = post.batch_id ? (appState.batchesById[post.batch_id] || 'ALL') : 'ALL';
+      const d = new Date(post.deadline_at);
+      const istStr = d.toLocaleString('en-GB', {
+        timeZone: 'Asia/Kolkata',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+      }).replace(',', ' ·');
       return `
-        <button type="button" class="list-row-card" style="width:100%;text-align:left;cursor:pointer;" data-notif-post="${post.id}">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <strong style="font-size:13.5px;color:var(--text-primary);">${escapeHtml(post.title || 'Notice')}</strong>
-            ${isUrgent ? `<span class="pill-badge pill-deadline">24h Due</span>` : `<span class="pill-badge pill-batch">${escapeHtml(batchLabel)}</span>`}
-          </div>
-          <div class="muted-text" style="font-size:12px;margin-top:4px;">${escapeHtml(identity.displayName)} · #${escapeHtml(post.subject_tag || 'General')} · ${escapeHtml(formatRelativeAgo(post.created_at))}</div>
+        <button type="button" class="notif-deadline-row" data-notif-post="${post.id}">
+          <span class="notif-deadline-title">[${escapeHtml(batchLabel)}] [${escapeHtml(post.subject_tag || 'General')}] ${escapeHtml(post.title || 'Deadline')}</span>
+          <span class="notif-deadline-time">[${escapeHtml(istStr)}]</span>
         </button>
       `;
     })
@@ -3057,16 +3365,38 @@ function renderSearchResults() {
     return haystack.includes(q);
   });
 
-  if (!filtered.length) {
+  if (!filtered.length && !cachedArchivedReels.length) {
     gridEl.innerHTML = `
       <div class="empty-state" style="grid-column: 1 / -1;">
-        <div class="empty-state-title">No expired deadline posts</div>
-        <p>Deadline-related posts whose deadline has passed will appear here.</p>
+        <div class="empty-state-title">No archived posts, reels, or notices</div>
+        <p>Expired assignments and manually archived posts or reels will appear here.</p>
       </div>
     `;
     pagerEl?.classList.add('hidden');
     return;
   }
+
+  const archivedReelTiles = cachedArchivedReels
+    .filter((r) => {
+      if (!q) return true;
+      return `${r.title || ''} ${r.subject_tag || ''} ${r.description || ''}`.toLowerCase().includes(q);
+    })
+    .map((r) => {
+      const thumb = r.youtube_id && r.youtube_id !== 'AD'
+        ? `https://img.youtube.com/vi/${encodeURIComponent(r.youtube_id)}/hqdefault.jpg`
+        : resolvePosterImageUrl(r.image_url);
+      return `
+        <button type="button" class="explore-tile" data-explore-reel="${r.id}" aria-label="${escapeHtml(r.title || 'Archived reel')}">
+          ${
+            thumb
+              ? `<img src="${escapeHtml(thumb)}" alt="${escapeHtml(r.title || 'Reel')}" loading="lazy" referrerpolicy="no-referrer" />`
+              : `<div class="explore-tile-text-card"><span class="explore-tile-subject">REEL</span><span class="explore-tile-title">${escapeHtml(r.title || 'Reel')}</span></div>`
+          }
+          <span class="explore-tile-badge">REEL</span>
+        </button>
+      `;
+    })
+    .join('');
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / ARCHIVED_GRID_PAGE_SIZE));
   if (searchGridPage > totalPages) searchGridPage = totalPages;
@@ -3100,7 +3430,49 @@ function renderSearchResults() {
         </button>
       `;
     })
-    .join('');
+    .join('') + (typeof archivedReelTiles === 'string' ? archivedReelTiles : '');
+
+  gridEl.querySelectorAll('[data-explore-reel]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const reelId = Number(btn.dataset.exploreReel);
+      const reel = cachedArchivedReels.find((r) => r.id === reelId);
+      if (!reel) return;
+      const bodyEl = document.getElementById('post-detail-body');
+      const titleEl = document.getElementById('post-detail-title');
+      if (titleEl) titleEl.textContent = reel.title || 'Archived Reel';
+      openModal('modal-post-detail');
+      if (bodyEl) {
+        const archivedLine = `<div class="archived-tag-banner">Archived${reel.archived_by_name ? ` by ${escapeHtml(reel.archived_by_name)}` : ''}${reel.archived_at ? ` · ${escapeHtml(new Date(reel.archived_at).toLocaleDateString('en-GB'))}` : ''}</div>`;
+        const restoreBtn = isLevel3Unlocked()
+          ? `<button type="button" id="btn-restore-archived-reel" class="btn btn-primary btn-sm" style="margin-top:10px;">Restore to Feed</button>`
+          : '';
+        bodyEl.innerHTML = `${archivedLine}<div style="padding:12px;"><p class="muted-text">#${escapeHtml(reel.subject_tag || 'Reel')}</p><p style="margin-top:6px;">${escapeHtml(reel.description || '')}</p>${restoreBtn}</div>`;
+        document.getElementById('btn-restore-archived-reel')?.addEventListener('click', async () => {
+          setLoading(true);
+          try {
+            const { error } = await supabase
+              .from('reels')
+              .update({
+                is_archived: false,
+                is_manually_archived: false,
+                archived_by: null,
+                archived_by_name: null,
+                archived_at: null
+              })
+              .eq('id', reel.id);
+            if (error) throw error;
+            closeModal('modal-post-detail');
+            showToast('Reel restored to Feed!', 'success');
+            await Promise.all([loadReelsFeed(), loadSearchCatalog()]);
+          } catch (err) {
+            showToast(err.message || 'Could not restore reel.', 'error');
+          } finally {
+            setLoading(false);
+          }
+        });
+      }
+    });
+  });
 
   gridEl.querySelectorAll('[data-explore-post]').forEach((btn) => {
     btn.addEventListener('click', () => openArchivedPostModal(Number(btn.dataset.explorePost)));
@@ -3137,23 +3509,24 @@ export async function loadSearchCatalog() {
 
   try {
     await loadAppConfigCache();
-    const { data, error } = await supabase
-      .from('posts')
-      .select('*')
-      .eq('is_story', false)
-      .order('created_at', { ascending: false })
-      .limit(240);
+    const [postsRes, reelsRes] = await Promise.all([
+      supabase.from('posts').select('*').eq('is_story', false).order('created_at', { ascending: false }).limit(240),
+      supabase.from('reels').select('*').eq('is_archived', true).order('created_at', { ascending: false }).limit(80)
+    ]);
 
-    if (error) throw error;
+    if (postsRes.error) throw postsRes.error;
     const nowMs = Date.now();
-    const expiredDeadlines = (data || []).filter(
-      (p) => Boolean(p.deadline_at) && new Date(p.deadline_at).getTime() <= nowMs
-    );
-    cachedArchivedPosts = await attachProfiles(expiredDeadlines);
+    const archivedOrExpired = (postsRes.data || []).filter((p) => {
+      if (p.is_archived || p.is_manually_archived) return true;
+      if (p.keep_pinned_in_feed) return false;
+      return Boolean(p.deadline_at) && new Date(p.deadline_at).getTime() <= nowMs;
+    });
+    cachedArchivedPosts = await attachProfiles(archivedOrExpired);
+    cachedArchivedReels = reelsRes.error ? [] : (reelsRes.data || []);
     renderSearchFilterLevels();
     renderSearchResults();
   } catch (err) {
-    showToast(err.message || 'Failed to load archived posts.', 'error');
+    showToast(err.message || 'Failed to load archived items.', 'error');
   }
 }
 
@@ -3367,7 +3740,8 @@ export function initFeedModule() {
 
   document.querySelectorAll('#search-batch-chips [data-batch-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      searchBatchFilter = btn.dataset.batchFilter;
+      const val = btn.dataset.batchFilter;
+      searchBatchFilter = searchBatchFilter === val ? 'ALL_FILTER' : val;
       searchGridPage = 1;
       document.querySelectorAll('#search-batch-chips [data-batch-filter]').forEach((el) => {
         el.classList.toggle('active', el.dataset.batchFilter === searchBatchFilter);
