@@ -1198,6 +1198,7 @@ function renderAdminList() {
                   </div>
                   <div class="post-tags">
                     <button type="button" class="btn btn-secondary btn-xs" data-blacklist-user="${escapeHtml(member.id)}" data-blocked="${member.is_blocked ? '1' : '0'}">${member.is_blocked ? 'Unblock' : 'Blacklist'}</button>
+                    <button type="button" class="btn btn-secondary btn-xs" data-crai-block="${escapeHtml(member.id)}" data-crai-blocked="${member.cr_ai_blocked ? '1' : '0'}">${member.cr_ai_blocked ? 'Unblock CR AI' : 'Block CR AI'}</button>
                     <button type="button" class="btn btn-danger btn-xs" data-revoke-user="${escapeHtml(member.id)}">Revoke</button>
                   </div>
                 </div>`
@@ -1253,6 +1254,37 @@ function renderAdminList() {
   listEl.querySelectorAll('[data-blacklist-user]').forEach((btn) => {
     btn.addEventListener('click', () => toggleUserBlacklist(btn.dataset.blacklistUser, btn.dataset.blocked !== '1'));
   });
+
+  listEl.querySelectorAll('[data-crai-block]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const uid = btn.dataset.craiBlock;
+      const shouldBlock = btn.dataset.craiBlocked !== '1';
+      setLoading(true);
+      try {
+        const { error } = await supabase.from('profiles').update({ cr_ai_blocked: shouldBlock }).eq('id', uid);
+        if (error) throw error;
+        showToast(shouldBlock ? 'User blocked from CR AI.' : 'User unblocked for CR AI.', 'success');
+        await fetchAdminProfiles();
+      } catch (err) {
+        showToast(err.message || 'Could not update CR AI block status.', 'error');
+      } finally {
+        setLoading(false);
+      }
+    });
+  });
+
+  // Render CR AI Forwarded Questions & Problem Reports inside Semesters / Pending panel
+  if (adminTabMode === 'pending' && isCR) {
+    let modBox = document.getElementById('cr-mod-queues-box');
+    if (!modBox) {
+      modBox = document.createElement('div');
+      modBox.id = 'cr-mod-queues-box';
+      listEl.parentElement?.appendChild(modBox);
+    }
+    import('./cr_ai.js').then(({ renderCrModerationQueues }) => renderCrModerationQueues(modBox));
+  } else {
+    document.getElementById('cr-mod-queues-box')?.remove();
+  }
 
   listEl.querySelectorAll('[data-save-perms]').forEach((btn) => {
     btn.addEventListener('click', () => saveMemberPermissions(btn.dataset.savePerms));
