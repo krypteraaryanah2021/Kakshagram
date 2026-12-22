@@ -1451,6 +1451,108 @@ function renderAdminSemesterPanel() {
   if (attLockToggle) {
     attLockToggle.checked = Boolean(appState.appConfig?.attendance_locked_by_cr);
   }
+
+  renderAdminSemestersMetaCard();
+}
+
+async function renderAdminSemestersMetaCard() {
+  const host = document.getElementById('admin-semesters-meta-list');
+  if (!host || !supabase || !isLevel3Unlocked()) return;
+
+  host.innerHTML = `<div class="muted-text" style="font-size:12px;">Loading semester visibility...</div>`;
+  try {
+    const { data, error } = await supabase
+      .from('semesters_meta')
+      .select('label, state, visibility, launch_date, sort_order')
+      .order('sort_order', { ascending: true })
+      .order('label', { ascending: true });
+
+    if (error) throw error;
+
+    const existingMap = new Map();
+    (data || []).forEach((row) => existingMap.set(row.label, row));
+
+    const allLabels = Array.from(
+      new Set([
+        ...(data || []).map((r) => r.label),
+        ...getAvailableSemesters()
+      ].filter(Boolean))
+    );
+
+    if (!allLabels.length) {
+      host.innerHTML = `<div class="muted-text" style="font-size:12px;">No semesters found.</div>`;
+      return;
+    }
+
+    const activeSem = getActiveSemesterLabel();
+    host.innerHTML = allLabels
+      .map((label) => {
+        const meta = existingMap.get(label) || {
+          label,
+          state: label === activeSem ? 'active' : (/semester\s*4/i.test(label) ? 'upcoming' : 'past'),
+          visibility: label === activeSem ? 'public' : 'nayakas_only'
+        };
+        return `
+          <div class="result-link-card" style="flex-direction:column;align-items:stretch;gap:8px;" data-sem-meta-row="${escapeHtml(label)}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+              <strong style="font-size:13px;">${escapeHtml(label)}</strong>
+              <span class="pill-badge ${meta.visibility === 'public' ? 'pill-cat-Feedback' : meta.visibility === 'nayakas_only' ? 'pill-saffron' : 'pill-cat-Defaulter'}">
+                ${escapeHtml(meta.visibility)}
+              </span>
+            </div>
+            <div class="form-row">
+              <select class="role-select" data-sem-meta-state="${escapeHtml(label)}" aria-label="State for ${escapeHtml(label)}">
+                <option value="past" ${meta.state === 'past' ? 'selected' : ''}>past (Archive)</option>
+                <option value="active" ${meta.state === 'active' ? 'selected' : ''}>active</option>
+                <option value="upcoming" ${meta.state === 'upcoming' ? 'selected' : ''}>upcoming</option>
+              </select>
+              <select class="role-select" data-sem-meta-vis="${escapeHtml(label)}" aria-label="Visibility for ${escapeHtml(label)}">
+                <option value="public" ${meta.visibility === 'public' ? 'selected' : ''}>public</option>
+                <option value="nayakas_only" ${meta.visibility === 'nayakas_only' ? 'selected' : ''}>nayakas_only</option>
+                <option value="hidden" ${meta.visibility === 'hidden' ? 'selected' : ''}>hidden</option>
+              </select>
+            </div>
+            <button type="button" class="btn btn-primary btn-xs" data-sem-meta-save="${escapeHtml(label)}">Save Visibility</button>
+          </div>
+        `;
+      })
+      .join('');
+
+    host.querySelectorAll('[data-sem-meta-save]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (!isLevel3Unlocked()) return;
+        const label = btn.dataset.semMetaSave;
+        const stateEl = host.querySelector(`[data-sem-meta-state="${CSS.escape(label)}"]`);
+        const visEl = host.querySelector(`[data-sem-meta-vis="${CSS.escape(label)}"]`);
+        const nextState = stateEl?.value || 'active';
+        const nextVis = visEl?.value || 'public';
+
+        setLoading(true);
+        try {
+          const { error: upErr } = await supabase
+            .from('semesters_meta')
+            .upsert(
+              {
+                label,
+                state: nextState,
+                visibility: nextVis,
+                updated_at: new Date().toISOString()
+              },
+              { onConflict: 'label' }
+            );
+          if (upErr) throw upErr;
+          showToast(`Saved ${label}: ${nextState} · ${nextVis}.`, 'success');
+          await renderAdminSemestersMetaCard();
+        } catch (err) {
+          showToast(err.message || 'Could not update semester visibility.', 'error');
+        } finally {
+          setLoading(false);
+        }
+      });
+    });
+  } catch (err) {
+    host.innerHTML = `<div class="muted-text" style="font-size:12px;">${escapeHtml(err.message || 'Run kakshagram_v2.sql to enable semesters_meta.')}</div>`;
+  }
 }
 
 function openSemesterRenameModal(semName) {

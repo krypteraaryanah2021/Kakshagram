@@ -270,6 +270,8 @@ AS $$
     AND public.is_approved_user();
 $$;
 
+REVOKE ALL ON FUNCTION public.get_nayaka_public_profiles() FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.get_public_directory_profiles() FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_nayaka_public_profiles() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.get_public_directory_profiles() TO authenticated;
 
