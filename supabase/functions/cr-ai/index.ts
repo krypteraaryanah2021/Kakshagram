@@ -1,10 +1,10 @@
 // ============================================================================
 // Kakshagram CR AI — Supabase Edge Function (Deno)
 // ============================================================================
-// Secrets required (set via CLI — NEVER put keys in frontend JS):
-//   supabase secrets set GEMINI_API_KEY=your_key_here
-// Deploy:
-//   supabase functions deploy cr-ai
+// Secrets (Edge Functions -> Secrets):
+//   GEMINI_API_KEY  (required)
+//   GEMINI_MODEL    (optional override; defaults to 'gemini-helium')
+//   ALLOWED_ORIGIN  (optional comma-separated origins; defaults to '*' for testing)
 //
 // STRICT ALLOWLIST ONLY:
 //   1. public.posts (active & archived, tagged [ACTIVE] / [AUTO-ARCHIVED] /
@@ -20,16 +20,31 @@
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const configured = (Deno.env.get('ALLOWED_ORIGIN') ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const reqOrigin = req.headers.get('Origin') ?? '';
+  const allowOrigin =
+    configured.length === 0
+      ? '*'
+      : configured.includes(reqOrigin)
+        ? reqOrigin
+        : configured[0];
 
-function jsonResponse(body: unknown, status = 200) {
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Vary': 'Origin'
+  };
+}
+
+function jsonResponse(body: unknown, status: number, corsHeaders: Record<string, string>) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' }
+    headers: { ...corsHeaders, 'Content-Type': 'application/json' }
   });
 }
 
@@ -44,62 +59,73 @@ function getPostStatusTag(post: Record<string, unknown>, nowMs: number): string 
 }
 
 Deno.serve(async (req) => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS_HEADERS });
-  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
+  const corsHeaders = buildCorsHeaders(req);
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
+  if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405, corsHeaders);
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
+  const geminiModel = Deno.env.get('GEMINI_MODEL')?.trim() || 'gemini-helium';
 
   if (!supabaseUrl || !serviceRoleKey) {
-    return jsonResponse({ error: 'Server Supabase configuration missing.' }, 500);
+    console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
+    return jsonResponse({ error: 'Server Supabase configuration missing.' }, 500, corsHeaders);
   }
 
   const authHeader = req.headers.get('Authorization') ?? '';
-  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
-  if (!token) return jsonResponse({ error: 'Unauthorized' }, 401);
+  const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+  const token = bearerMatch ? bearerMatch[1].trim() : '';
+  if (!token) return jsonResponse({ error: 'Unauthorized' }, 401, corsHeaders);
 
   const adminClient = createClient(supabaseUrl, serviceRoleKey);
 
   // 1. Verify caller identity (no student PII forwarded to LLM)
   const { data: userData, error: userErr } = await adminClient.auth.getUser(token);
-  if (userErr || !userData?.user) return jsonResponse({ error: 'Invalid session' }, 401);
+  if (userErr || !userData?.user) return jsonResponse({ error: 'Invalid session' }, 401, corsHeaders);
   const userId = userData.user.id;
 
-  const { data: profile } = await adminClient
+  const { data: profile, error: profileErr } = await adminClient
     .from('profiles')
     .select('id, role, batch_id, is_approved, cr_ai_blocked')
     .eq('id', userId)
     .maybeSingle();
 
+  if (profileErr) {
+    console.error('profiles lookup error:', profileErr.message);
+    return jsonResponse({ error: 'Could not verify profile.' }, 500, corsHeaders);
+  }
   if (!profile || !profile.is_approved) {
-    return jsonResponse({ error: 'Account not approved.' }, 403);
+    return jsonResponse({ error: 'Account not approved.' }, 403, corsHeaders);
   }
   if (profile.cr_ai_blocked) {
-    return jsonResponse({ error: 'Your access to CR AI has been paused by Kakṣānāyakaḥ.', blocked: true }, 403);
+    return jsonResponse({ error: 'Your access to CR AI has been paused by CR.', blocked: true }, 403, corsHeaders);
   }
 
   let body: { question?: string } = {};
   try {
     body = await req.json();
   } catch {
-    return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+    return jsonResponse({ error: 'Invalid JSON body.' }, 400, corsHeaders);
   }
   const question = String(body.question ?? '').trim().slice(0, 500);
-  if (question.length < 2) return jsonResponse({ error: 'Question is too short.' }, 400);
+  if (question.length < 2) return jsonResponse({ error: 'Question is too short.' }, 400, corsHeaders);
 
   // 2. Atomic daily quota enforcement (3 questions/day IST)
   const { data: quota, error: quotaErr } = await adminClient.rpc('consume_cr_ai_quota', {
     p_user_id: userId,
     p_daily_limit: 3
   });
-  if (quotaErr) return jsonResponse({ error: 'Quota check failed.' }, 500);
+  if (quotaErr) {
+    console.error('consume_cr_ai_quota error:', quotaErr.message);
+    return jsonResponse({ error: 'Quota check failed.' }, 500, corsHeaders);
+  }
   if (!quota?.allowed) {
     const msg =
       quota?.reason === 'blocked'
-        ? 'Your access to CR AI is currently blocked by Kakṣānāyakaḥ.'
+        ? 'Your access to CR AI is currently blocked by CR.'
         : 'Daily limit reached (3 / 3 questions used today IST). Resets at 12:00 AM IST.';
-    return jsonResponse({ error: msg, quota }, 429);
+    return jsonResponse({ error: msg, quota }, 429, corsHeaders);
   }
 
   const isNayaka = ['CR', 'ACR', 'BR'].includes(String(profile.role));
@@ -144,7 +170,18 @@ Deno.serve(async (req) => {
       .limit(60)
   ]);
 
-  const batchMap = new Map<number, string>();
+  for (const [label, res] of [
+    ['batches', batchesRes],
+    ['posts', postsRes],
+    ['cr_ai_documents', docsRes],
+    ['timetable', ttRes],
+    ['user_notes', notesRes],
+    ['faculty_directory', facultyRes]
+  ] as const) {
+    if (res.error) console.error(`allowlist query error (${label}):`, res.error.message);
+  }
+
+  const batchMap = new Map<string | number, string>();
   (batchesRes.data ?? []).forEach((b) => batchMap.set(b.id, b.batch_code));
 
   const allowedPosts = (postsRes.data ?? [])
@@ -210,44 +247,53 @@ Rules:
   let shouldForward = false;
 
   if (!geminiApiKey) {
-    // Graceful fallback if secret not yet set
+    console.error('GEMINI_API_KEY secret is not configured.');
     shouldForward = true;
-    aiText = 'I have forwarded your question to Kakṣānāyakaḥ for an official reply (CR AI LLM key is not configured yet).';
+    aiText = 'I have forwarded your question to CR for an official reply (CR AI LLM key is not configured yet).';
   } else {
     try {
       const llmRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey
+          },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: `${contextBlock}\n\nStudent Question: ${question}` }] }],
-            generationConfig: { temperature: 0.2, maxOutputTokens: 450 }
+            generationConfig: { temperature: 0.2, maxOutputTokens: 700 }
           })
         }
       );
       if (!llmRes.ok) {
+        const errText = await llmRes.text().catch(() => '');
+        console.error(`Gemini API error (${geminiModel}, HTTP ${llmRes.status}):`, errText.slice(0, 500));
         shouldForward = true;
-        aiText = 'I could not verify that right now, so I forwarded your question to Kakṣānāyakaḥ.';
+        aiText = 'I could not verify that right now, so I forwarded your question to CR.';
       } else {
         const llmData = await llmRes.json();
         const raw = llmData?.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
         if (!raw.trim() || raw.includes('FORWARD_TO_CR')) {
+          if (!raw.trim()) {
+            console.error(`Gemini empty response (${geminiModel}):`, JSON.stringify(llmData).slice(0, 500));
+          }
           shouldForward = true;
-          aiText = 'I could not find an official answer for this yet, so I have forwarded your question to Kakṣānāyakaḥ. You will see a red badge when replied.';
+          aiText = 'I could not find an official answer for this yet, so I have forwarded your question to CR. You will see a red badge when replied.';
         } else {
           aiText = raw.trim();
         }
       }
-    } catch {
+    } catch (err) {
+      console.error('Gemini fetch exception:', err instanceof Error ? err.message : String(err));
       shouldForward = true;
-      aiText = 'I could not reach the assistant right now, so I have forwarded your question to Kakṣānāyakaḥ.';
+      aiText = 'I could not reach the assistant right now, so I have forwarded your question to CR.';
     }
   }
 
-  // 4. Persist Q&A record (forwarded items appear in Kakṣānāyakaḥ panel)
-  const { data: savedRow } = await adminClient
+  // 4. Persist Q&A record (forwarded items appear in CR panel)
+  const { data: savedRow, error: insertErr } = await adminClient
     .from('cr_ai_questions')
     .insert({
       user_id: userId,
@@ -259,11 +305,16 @@ Rules:
     .select('*')
     .single();
 
+  if (insertErr) {
+    console.error('cr_ai_questions insert error:', insertErr.message);
+  }
+
   return jsonResponse({
     ok: true,
     forwarded: shouldForward,
     answer: aiText,
     quota,
     record: savedRow ?? null
-  });
+  }, 200, corsHeaders);
 });
+

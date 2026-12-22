@@ -472,7 +472,7 @@ export function initReportProblemModal() {
       if (error) throw error;
       form.reset();
       closeModal('modal-report-problem');
-      showToast('Report submitted to Kakṣānāyakaḥ.', 'success');
+      showToast('Report submitted to CR.', 'success');
     } catch (err) {
       showToast(err.message || 'Could not submit report.', 'error');
     } finally {
@@ -595,12 +595,15 @@ export async function refreshUnreadBadges({ upcomingDeadlineCount = null } = {})
     const aiUnread = aiRes.error ? 0 : (aiRes.count || 0);
 
     setBadgeCount('badge-side-messages', dmUnread);
+    setBadgeCount('badge-mobile-messages', dmUnread);
     setBadgeCount('badge-floating-messages', dmUnread);
     setBadgeCount('badge-more-crai', aiUnread);
     setBadgeCount('badge-side-more', aiUnread);
+    setBadgeCount('badge-mobile-more', aiUnread);
 
     if (upcomingDeadlineCount !== null) {
       setBadgeCount('badge-side-notifs', upcomingDeadlineCount);
+      setBadgeCount('badge-mobile-notifs', upcomingDeadlineCount);
     }
   } catch {
     // Non-fatal if v2 migration hasn't been executed yet

@@ -512,6 +512,6 @@ export async function openDmThreadWithPeer(peer) {
     document.getElementById('dm-chat-messages'),
     document.getElementById('form-dm-chat'),
     document.getElementById('dm-chat-input'),
-    null
+    document.getElementById('dm-chat-header-status')
   );
 }

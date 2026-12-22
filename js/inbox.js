@@ -1115,7 +1115,7 @@ function renderTestResultLinks() {
     listEl.innerHTML = `
       <div class="empty-state">
         <div class="empty-state-title">No test result links yet</div>
-        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by Kakṣānāyakaḥ will appear here.'}</p>
+        <p>${canEdit ? 'Click + Add Link above to publish an official result Drive folder.' : 'Official result Drive links added by CR will appear here.'}</p>
       </div>
     `;
     return;

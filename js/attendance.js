@@ -550,7 +550,7 @@ export function initAttendanceModule() {
     event.preventDefault();
     if (!supabase || !appState.profile || !isLevel2Unlocked()) return;
     if (Boolean(appState.appConfig?.attendance_locked_by_cr) && !isLevel3Unlocked()) {
-      showToast('Upasthitiḥ is currently locked by Kakṣānāyakaḥ.', 'error');
+      showToast('Upasthitiḥ is currently locked by CR.', 'error');
       return;
     }
     if (!hasAuthorityFlag('can_attendance')) {

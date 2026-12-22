@@ -189,8 +189,8 @@
         <button type="button" id="btn-create-pop-post" class="kg-more-item" role="menuitem"><span>Post</span></button>
       </div>
 
-      <!-- Desktop Slide-Out Notifications Drawer (397px) -->
-      <aside id="kg-notif-drawer" class="kg-notif-drawer kg-desktop-only hidden" aria-label="Notifications Drawer">
+      <!-- Slide-Out Notifications Drawer (Desktop Drawer & Mobile Full Sheet) -->
+      <aside id="kg-notif-drawer" class="kg-notif-drawer hidden" aria-label="Notifications Drawer">
         <div class="panel-title-row" style="margin-bottom: 4px;">
           <h3 style="font-size: 20px; font-weight: 800;">Notifications</h3>
           <button type="button" id="btn-kg-close-notif" class="modal-close" aria-label="Close Notifications">&times;</button>
@@ -199,8 +199,8 @@
         <div id="kg-notif-list" class="admin-list"></div>
       </aside>
 
-      <!-- Desktop More Popover (Exact 3 Sections) -->
-      <div id="kg-more-popover" class="kg-more-popover kg-desktop-only hidden" role="menu">
+      <!-- More Popover (Exact 3 Sections — Desktop Sidebar & Mobile Header) -->
+      <div id="kg-more-popover" class="kg-more-popover hidden" role="menu">
         <div class="kg-more-section-label">Class Hub</div>
         <button type="button" id="btn-more-cr-ai" class="kg-more-item" role="menuitem">
           <span>CR AI</span>
@@ -449,19 +449,20 @@
           <span>New</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="inbox" aria-label="Inbox">
+        <button type="button" class="nav-btn" data-tab="inbox" aria-label="Messages">
           <svg viewBox="0 0 24 24" class="nav-icon nav-icon-outline" aria-hidden="true">
             <path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" d="M22 3L9.218 10.083M22 3l-6.5 18-3.782-8.083L3 9.218 22 3z"/>
           </svg>
           <svg viewBox="0 0 24 24" class="nav-icon nav-icon-filled" aria-hidden="true">
             <path fill="currentColor" d="M22.71 2.29a1 1 0 00-1.08-.21l-19 8a1 1 0 00-.06 1.82l7.15 3.36 3.36 7.15a1 1 0 00.91.59h.05a1 1 0 00.9-.67l8-19a1 1 0 00-.23-1.04zm-11.98 11.4L6.3 11.61l11.27-4.74-6.84 6.82zm1.66 4.01l-2.08-4.43 6.82-6.84-4.74 11.27z"/>
           </svg>
+          <span id="badge-mobile-messages" class="kg-unread-badge is-nav-corner hidden">0</span>
           <span>Messages</span>
         </button>
 
-        <button type="button" class="nav-btn" data-tab="search" aria-label="Search">
+        <button type="button" class="nav-btn" data-tab="search" aria-label="Archive">
           <svg viewBox="0 0 24 24" class="nav-icon"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M20 20l-3.5-3.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <span>Search</span>
+          <span>Archive</span>
         </button>
 
         <button type="button" class="nav-btn" data-tab="profile" aria-label="Profile">
@@ -1327,11 +1328,12 @@
         </button>
         <div id="dm-chat-peer" class="dm-chat-peer">
           <div id="dm-chat-avatar" class="avatar-circle">CR</div>
-          <div>
+          <div style="min-width:0;">
             <div id="dm-chat-name" class="author-name">Class Representative</div>
             <div id="dm-chat-sub" class="post-subline">CR • Class Representative</div>
           </div>
         </div>
+        <div id="dm-chat-header-status" style="margin-left:auto;flex-shrink:0;"></div>
       </div>
 
       <div id="dm-chat-messages" class="dm-chat-messages"></div>
@@ -1367,7 +1369,7 @@
       <!-- Nāyakāḥ (Level 2) / Kakṣānāyakaḥ (Level 3) View -->
       <div id="attendance-authority-view" class="hidden stack-form">
         <div id="attendance-locked-banner" class="alert-banner hidden" role="alert">
-          Upasthitiḥ is currently locked by Kakṣānāyakaḥ.
+          Upasthitiḥ is currently locked by CR.
         </div>
 
         <div id="attendance-auth-controls" class="stack-form">
@@ -1721,7 +1723,7 @@
       <form id="form-report-problem" class="stack-form">
         <div class="form-group">
           <label for="report-problem-text">Describe the issue</label>
-          <textarea id="report-problem-text" rows="4" required minlength="5" maxlength="1000" placeholder="Tell Kakṣānāyakaḥ what went wrong..."></textarea>
+          <textarea id="report-problem-text" rows="4" required minlength="5" maxlength="1000" placeholder="Tell CR what went wrong..."></textarea>
         </div>
         <button type="submit" class="btn btn-primary btn-full">Submit Report</button>
       </form>

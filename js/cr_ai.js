@@ -59,7 +59,7 @@ function renderCrAiMessages(rows, remaining) {
     const blocked = Boolean(appState.profile?.cr_ai_blocked);
     input.disabled = blocked || remaining <= 0;
     sendBtn.disabled = blocked || remaining <= 0;
-    if (blocked) input.placeholder = 'Paused by Kakṣānāyakaḥ';
+    if (blocked) input.placeholder = 'Paused by CR (Class Representative)';
     else if (remaining <= 0) input.placeholder = 'Daily limit reached (resets 12 AM IST)';
     else input.placeholder = 'Ask about notices, deadlines, timetable, faculty...';
   }
@@ -79,9 +79,9 @@ function renderCrAiMessages(rows, remaining) {
     .map((r) => {
       const statusBadge =
         r.status === 'forwarded'
-          ? `<span class="pill-badge pill-deadline" style="margin-top:4px;display:inline-flex;">Forwarded to Kakṣānāyakaḥ</span>`
+          ? `<span class="pill-badge pill-deadline" style="margin-top:4px;display:inline-flex;">Forwarded to CR</span>`
           : r.status === 'replied'
-          ? `<span class="pill-badge pill-cat-Feedback" style="margin-top:4px;display:inline-flex;">Replied by Kakṣānāyakaḥ</span>`
+          ? `<span class="pill-badge pill-cat-Feedback" style="margin-top:4px;display:inline-flex;">Replied by CR</span>`
           : '';
       return `
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -91,7 +91,7 @@ function renderCrAiMessages(rows, remaining) {
             ${statusBadge}
             ${
               r.cr_reply
-                ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--kg-border);"><strong>Kakṣānāyakaḥ:</strong> ${escapeHtml(r.cr_reply)}</div>`
+                ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--kg-border);"><strong>CR:</strong> ${escapeHtml(r.cr_reply)}</div>`
                 : ''
             }
             <div style="font-size:10px;opacity:0.65;margin-top:4px;">${escapeHtml(formatTimeAgo(r.created_at))}</div>
@@ -138,7 +138,7 @@ function bindCrAiForm() {
       const { remaining, rows } = await fetchCrAiQuotaAndHistory();
       renderCrAiMessages(rows, remaining);
       if (payload.forwarded) {
-        showToast('Forwarded to Kakṣānāyakaḥ!', 'info');
+        showToast('Forwarded to CR!', 'info');
       }
     } catch (err) {
       showToast(err.message || 'CR AI unavailable. Deploy Edge Function first.', 'error');
