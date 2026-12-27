@@ -864,13 +864,199 @@ export async function loadProfilesCache(forceRefresh = false) {
   return appState.profilesById;
 }
 
-export function openModal(modalId) {
+const POPOVER_DRAWER_IDS = ['kg-notif-drawer', 'kg-more-popover', 'kg-create-popover'];
+
+// True child modals permitted to stack strictly over their declared parent(s)
+const NESTED_MODAL_PARENTS = {
+  'modal-edit-bio': new Set(['modal-settings']),
+  'modal-avatar-crop': new Set(['modal-settings']),
+  'modal-semester-rename': new Set(['modal-admin']),
+  'modal-semester-delete': new Set(['modal-admin']),
+  'modal-timetable': new Set(['modal-admin']),
+  'modal-tracker-dashboard': new Set(['modal-admin']),
+  'modal-comments': new Set(['modal-post-detail']),
+  'modal-voters': new Set(['modal-post-detail']),
+  'modal-archive-action': new Set(['modal-post-detail']),
+  'modal-highlight-card': new Set(['modal-story']),
+  'modal-dp-lightbox': new Set(['modal-note-popup', 'modal-dm-chat', 'modal-profile-menu', 'modal-settings'])
+};
+
+const OVERLAY_BASE_Z = 60;
+let activeModalStack = [];
+
+function isMobileViewport() {
+  return typeof window !== 'undefined' && window.innerWidth < 1024;
+}
+
+function dispatchOverlayChanged(id, open) {
+  window.dispatchEvent(new CustomEvent('kakshagram:overlay-changed', { detail: { id, open } }));
+}
+
+export function syncBodyScrollLock() {
+  const notifDrawer = document.getElementById('kg-notif-drawer');
+  const mobileNotifOpen = Boolean(notifDrawer && !notifDrawer.classList.contains('hidden') && isMobileViewport());
+  const shouldLock = activeModalStack.length > 0 || mobileNotifOpen;
+  document.documentElement.classList.toggle('kg-scroll-locked', shouldLock);
+  document.body.classList.toggle('kg-scroll-locked', shouldLock);
+}
+
+function normalizeModalStackZIndex() {
+  activeModalStack = activeModalStack.filter((id) => {
+    const el = document.getElementById(id);
+    return el && !el.classList.contains('hidden');
+  });
+  activeModalStack.forEach((id, idx) => {
+    const el = document.getElementById(id);
+    if (el) el.style.zIndex = String(OVERLAY_BASE_Z + idx * 2);
+  });
+}
+
+export function closePopoversAndDrawers(exceptId = null) {
+  POPOVER_DRAWER_IDS.forEach((id) => {
+    if (id === exceptId) return;
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+      el.style.zIndex = '';
+      dispatchOverlayChanged(id, false);
+    }
+  });
+  syncBodyScrollLock();
+}
+
+export function closeAllOverlays({ exceptIds = [], keepPopovers = false } = {}) {
+  const keepSet = new Set(exceptIds);
+  if (!keepPopovers) {
+    POPOVER_DRAWER_IDS.forEach((id) => {
+      if (keepSet.has(id)) return;
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hidden')) {
+        el.classList.add('hidden');
+        el.style.zIndex = '';
+        dispatchOverlayChanged(id, false);
+      }
+    });
+  }
+
+  const closedModalIds = [];
+  document.querySelectorAll('.modal-backdrop').forEach((el) => {
+    if (!el.id || keepSet.has(el.id)) return;
+    if (!el.classList.contains('hidden')) {
+      el.classList.add('hidden');
+      el.style.zIndex = '';
+      closedModalIds.push(el.id);
+    }
+  });
+
+  activeModalStack = activeModalStack.filter((id) => keepSet.has(id));
+  normalizeModalStackZIndex();
+  syncBodyScrollLock();
+
+  closedModalIds.forEach((modalId) => {
+    window.dispatchEvent(new CustomEvent('kakshagram:modal-closed', { detail: { modalId } }));
+    dispatchOverlayChanged(modalId, false);
+  });
+}
+
+export function openPopoverOrDrawer(id) {
+  const el = document.getElementById(id);
+  if (!el) return false;
+  closeAllOverlays({ exceptIds: [id] });
+  el.classList.remove('hidden');
+  el.style.zIndex = String(OVERLAY_BASE_Z);
+  dispatchOverlayChanged(id, true);
+  syncBodyScrollLock();
+  return true;
+}
+
+export function closePopoverOrDrawer(id) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  if (!el.classList.contains('hidden')) {
+    el.classList.add('hidden');
+    el.style.zIndex = '';
+    dispatchOverlayChanged(id, false);
+  }
+  syncBodyScrollLock();
+}
+
+export function togglePopoverOrDrawer(id) {
+  const el = document.getElementById(id);
+  if (!el) return false;
+  const shouldOpen = el.classList.contains('hidden');
+  if (shouldOpen) {
+    openPopoverOrDrawer(id);
+    return true;
+  }
+  closePopoverOrDrawer(id);
+  return false;
+}
+
+export function openModal(modalId, options = {}) {
   const el = document.getElementById(modalId);
-  if (el) el.classList.remove('hidden');
+  if (!el) return;
+
+  const currentTop = activeModalStack.length ? activeModalStack[activeModalStack.length - 1] : null;
+  const allowedParents = NESTED_MODAL_PARENTS[modalId];
+  const canNestOverTop =
+    Boolean(options.stack) ||
+    Boolean(currentTop && allowedParents && allowedParents.has(currentTop) && currentTop !== modalId);
+
+  if (canNestOverTop) {
+    closePopoversAndDrawers();
+    activeModalStack = activeModalStack.filter((id) => id !== modalId);
+    activeModalStack.push(modalId);
+  } else {
+    closeAllOverlays({ exceptIds: [modalId] });
+    activeModalStack = [modalId];
+  }
+
+  el.classList.remove('hidden');
+  normalizeModalStackZIndex();
+  dispatchOverlayChanged(modalId, true);
+  syncBodyScrollLock();
 }
 
 export function closeModal(modalId) {
   const el = document.getElementById(modalId);
-  if (el) el.classList.add('hidden');
-  window.dispatchEvent(new CustomEvent('kakshagram:modal-closed', { detail: { modalId } }));
+  const wasOpen = Boolean(el && !el.classList.contains('hidden'));
+  if (el) {
+    el.classList.add('hidden');
+    el.style.zIndex = '';
+  }
+  activeModalStack = activeModalStack.filter((id) => id !== modalId);
+  normalizeModalStackZIndex();
+  syncBodyScrollLock();
+  if (wasOpen) {
+    window.dispatchEvent(new CustomEvent('kakshagram:modal-closed', { detail: { modalId } }));
+    dispatchOverlayChanged(modalId, false);
+  }
+}
+
+export function closeTopOverlay() {
+  // Check popovers/drawers first since they sit as the active top interaction
+  for (const id of ['kg-create-popover', 'kg-more-popover', 'kg-notif-drawer']) {
+    const el = document.getElementById(id);
+    if (el && !el.classList.contains('hidden')) {
+      closePopoverOrDrawer(id);
+      return true;
+    }
+  }
+  normalizeModalStackZIndex();
+  if (activeModalStack.length > 0) {
+    const topId = activeModalStack[activeModalStack.length - 1];
+    if (topId === 'modal-onboarding-extra') return false;
+    closeModal(topId);
+    return true;
+  }
+  // Fallback in case a modal was unhidden directly
+  const visibleBackdrops = Array.from(document.querySelectorAll('.modal-backdrop:not(.hidden)'));
+  if (visibleBackdrops.length > 0) {
+    const last = visibleBackdrops[visibleBackdrops.length - 1];
+    if (last.id === 'modal-onboarding-extra') return false;
+    closeModal(last.id);
+    return true;
+  }
+  syncBodyScrollLock();
+  return false;
 }

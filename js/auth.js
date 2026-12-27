@@ -3,7 +3,10 @@ import {
   SHEET_WEBHOOK_URL,
   WHATSAPP_COMMUNITY_URL,
   appState,
+  closeAllOverlays,
   closeModal,
+  closePopoverOrDrawer,
+  closeTopOverlay,
   escapeHtml,
   getAppearanceMode,
   getAuthorDisplayIdentity,
@@ -20,6 +23,8 @@ import {
   loadBatchesCache,
   loadNayakaPublicProfiles,
   openModal,
+  openPopoverOrDrawer,
+  togglePopoverOrDrawer,
   sanitizeAvatarUrl,
   setAppearanceMode,
   setLoading,
@@ -442,7 +447,7 @@ function renderHeaderActions() {
   `;
 
   rightContainer.innerHTML = `
-    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Notifications &amp; Upasthitiḥ" aria-label="Open Notifications">
+    <button id="btn-header-admin" class="header-plain-btn" type="button" title="Notifications &amp; Upasthiti" aria-label="Open Notifications">
       <svg viewBox="0 0 24 24" class="icon-svg"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/></svg>
       <span id="badge-mobile-notifs" class="kg-unread-badge is-icon-corner hidden" style="top:2px;left:20px;">0</span>
       <span id="admin-pending-dot" class="badge-dot hidden"></span>
@@ -451,24 +456,20 @@ function renderHeaderActions() {
 
   document.getElementById('btn-mobile-more')?.addEventListener('click', (event) => {
     event.stopPropagation();
-    const pop = document.getElementById('kg-more-popover');
-    const opening = pop?.classList.contains('hidden');
-    document.getElementById('kg-notif-drawer')?.classList.add('hidden');
-    pop?.classList.toggle('hidden', !opening);
-    event.currentTarget?.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    const isOpen = togglePopoverOrDrawer('kg-more-popover');
+    event.currentTarget?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   });
 
   document.getElementById('btn-header-admin')?.addEventListener('click', () => {
     const drawer = document.getElementById('kg-notif-drawer');
     if (drawer) {
-      const opening = drawer.classList.contains('hidden');
-      document.getElementById('kg-more-popover')?.classList.add('hidden');
-      drawer.classList.toggle('hidden', !opening);
-      if (opening) {
+      const isOpen = togglePopoverOrDrawer('kg-notif-drawer');
+      if (isOpen) {
         renderDesktopNotificationsDrawer(document.getElementById('kg-notif-list'));
         document.getElementById('badge-side-notifs')?.classList.add('hidden');
         document.getElementById('badge-mobile-notifs')?.classList.add('hidden');
       }
+      syncDesktopShellState(appState.activeTab || 'home');
       return;
     }
     openAttendancePortal();
@@ -544,7 +545,7 @@ async function renderDesktopRightRail() {
     <div class="kg-rail-card">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <strong style="font-size:13px;color:var(--kg-text-secondary);">Nāyakamaṇḍalam</strong>
-        <button type="button" id="btn-rail-upasthiti" class="btn-link-subtle" style="color:var(--kg-royal-orange-text);font-weight:700;font-size:12px;">Upasthitiḥ</button>
+        <button type="button" id="btn-rail-upasthiti" class="btn-link-subtle" style="color:var(--kg-royal-orange-text);font-weight:700;font-size:12px;">Upasthiti</button>
       </div>
       ${
         reps.length
@@ -584,9 +585,7 @@ async function renderDesktopRightRail() {
 export async function switchTab(tabName, options = { syncHash: true }) {
   appState.activeTab = tabName;
 
-  document.getElementById('kg-notif-drawer')?.classList.add('hidden');
-  document.getElementById('kg-more-popover')?.classList.add('hidden');
-  document.getElementById('btn-kg-more')?.setAttribute('aria-expanded', 'false');
+  closeAllOverlays();
 
   document.querySelector('.top-header')?.classList.toggle('hidden', tabName === 'reels' || tabName === 'inbox');
 
@@ -867,18 +866,13 @@ function bindGlobalListeners() {
       const navKey = btn.dataset.kgNav;
       if (navKey === 'create-menu') {
         event.stopPropagation();
-        const pop = document.getElementById('kg-create-popover');
-        const opening = pop?.classList.contains('hidden');
-        document.getElementById('kg-more-popover')?.classList.add('hidden');
-        pop?.classList.toggle('hidden', !opening);
-        btn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+        const isOpen = togglePopoverOrDrawer('kg-create-popover');
+        btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
         return;
       }
       if (navKey === 'notifications') {
-        const drawer = document.getElementById('kg-notif-drawer');
-        const opening = drawer?.classList.contains('hidden');
-        drawer?.classList.toggle('hidden', !opening);
-        if (opening) {
+        const isOpen = togglePopoverOrDrawer('kg-notif-drawer');
+        if (isOpen) {
           renderDesktopNotificationsDrawer(document.getElementById('kg-notif-list'));
           document.getElementById('badge-side-notifs')?.classList.add('hidden');
           document.getElementById('badge-mobile-notifs')?.classList.add('hidden');
@@ -892,17 +886,17 @@ function bindGlobalListeners() {
 
   document.getElementById('btn-mobile-create')?.addEventListener('click', handlePrimaryCreateAction);
   document.getElementById('btn-create-pop-post')?.addEventListener('click', () => {
-    document.getElementById('kg-create-popover')?.classList.add('hidden');
+    closePopoverOrDrawer('kg-create-popover');
     handlePrimaryCreateAction();
   });
 
   document.getElementById('btn-kg-close-notif')?.addEventListener('click', () => {
-    document.getElementById('kg-notif-drawer')?.classList.add('hidden');
+    closePopoverOrDrawer('kg-notif-drawer');
     syncDesktopShellState(appState.activeTab || 'home');
   });
 
   document.getElementById('btn-kg-notif-upasthiti')?.addEventListener('click', () => {
-    document.getElementById('kg-notif-drawer')?.classList.add('hidden');
+    closePopoverOrDrawer('kg-notif-drawer');
     syncDesktopShellState(appState.activeTab || 'home');
     openAttendancePortal();
   });
@@ -916,38 +910,36 @@ function bindGlobalListeners() {
   const morePopover = document.getElementById('kg-more-popover');
   moreBtn?.addEventListener('click', (event) => {
     event.stopPropagation();
-    document.getElementById('kg-create-popover')?.classList.add('hidden');
-    const opening = morePopover?.classList.contains('hidden');
-    morePopover?.classList.toggle('hidden', !opening);
-    moreBtn.setAttribute('aria-expanded', opening ? 'true' : 'false');
+    const isOpen = togglePopoverOrDrawer('kg-more-popover');
+    moreBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
   });
 
   // Section 1: Class Hub
   document.getElementById('btn-more-cr-ai')?.addEventListener('click', async () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     const { openCrAiModal } = await import('./cr_ai.js');
     await openCrAiModal();
   });
   document.getElementById('btn-more-timeline')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openProfileDrawerAtTab('timeline');
   });
   document.getElementById('btn-more-exam')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openProfileDrawerAtTab('exam');
   });
   document.getElementById('btn-more-results')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openProfileDrawerAtTab('result');
   });
   document.getElementById('btn-more-whatsapp')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     window.open(WHATSAPP_COMMUNITY_URL, '_blank', 'noopener,noreferrer');
   });
 
   // Section 2: Account
   document.getElementById('btn-more-settings')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openSettingsModal({
       onOpenEditBio: () => {
         handleAppRoute('profile', true);
@@ -956,11 +948,11 @@ function bindGlobalListeners() {
     });
   });
   document.getElementById('btn-more-activity')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openYourActivityModal();
   });
   document.getElementById('btn-more-saved')?.addEventListener('click', async () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     await openProfileSavedTab();
   });
   document.getElementById('btn-more-appearance')?.addEventListener('click', () => {
@@ -971,20 +963,20 @@ function bindGlobalListeners() {
     showToast(`Switched to ${next === 'light' ? 'Light' : 'Dark'} mode.`, 'info');
   });
   document.getElementById('btn-more-report')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openModal('modal-report-problem');
   });
 
   // Section 3: Session
   document.getElementById('btn-more-switch-accounts')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     openSwitchAccountsModal({
       onLockToTier1: lockToLevel1,
       onOpenGate: openTierUnlockModal
     });
   });
   document.getElementById('btn-more-cr-panel')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     if (isLevel3Unlocked()) {
       openAdminModal();
     } else {
@@ -992,7 +984,7 @@ function bindGlobalListeners() {
     }
   });
   document.getElementById('btn-more-logout')?.addEventListener('click', () => {
-    morePopover?.classList.add('hidden');
+    closePopoverOrDrawer('kg-more-popover');
     handleLogout();
   });
 
@@ -1005,19 +997,42 @@ function bindGlobalListeners() {
         !event.target.closest('#btn-kg-more') &&
         !event.target.closest('#btn-mobile-more')
       ) {
-        morePopover.classList.add('hidden');
-        moreBtn?.setAttribute('aria-expanded', 'false');
-        document.getElementById('btn-mobile-more')?.setAttribute('aria-expanded', 'false');
+        closePopoverOrDrawer('kg-more-popover');
       }
     }
     const createPop = document.getElementById('kg-create-popover');
     if (createPop && !createPop.classList.contains('hidden')) {
       if (!event.target.closest('#kg-create-popover') && !event.target.closest('#btn-kg-create')) {
-        createPop.classList.add('hidden');
-        document.getElementById('btn-kg-create')?.setAttribute('aria-expanded', 'false');
+        closePopoverOrDrawer('kg-create-popover');
       }
     }
   });
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      closeTopOverlay();
+    }
+  });
+
+  window.addEventListener('kakshagram:overlay-changed', (event) => {
+    const { id, open } = event.detail || {};
+    if (id === 'kg-more-popover' && !open) {
+      moreBtn?.setAttribute('aria-expanded', 'false');
+      document.getElementById('btn-mobile-more')?.setAttribute('aria-expanded', 'false');
+    }
+    if (id === 'kg-create-popover' && !open) {
+      document.getElementById('btn-kg-create')?.setAttribute('aria-expanded', 'false');
+    }
+    if (id === 'kg-notif-drawer') {
+      syncDesktopShellState(appState.activeTab || 'home');
+    }
+  });
+
+  const handleHistoryOverlayClose = () => {
+    closeAllOverlays();
+  };
+  window.addEventListener('hashchange', handleHistoryOverlayClose);
+  window.addEventListener('popstate', handleHistoryOverlayClose);
 
   document.getElementById('kg-sidebar-logo')?.addEventListener('click', () => handleAppRoute('home', true));
 

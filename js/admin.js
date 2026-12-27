@@ -2862,7 +2862,7 @@ export function initAdminModule() {
     try {
       await saveAppConfigFields({ attendance_locked_by_cr: locked });
       showToast(
-        locked ? 'Nāyakāḥ Upasthitiḥ access locked.' : 'Nāyakāḥ Upasthitiḥ access enabled.',
+        locked ? 'Nāyakāḥ Upasthiti access locked.' : 'Nāyakāḥ Upasthiti access enabled.',
         locked ? 'info' : 'success'
       );
     } catch (err) {

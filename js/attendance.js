@@ -476,7 +476,7 @@ function renderAttendanceModalBody() {
   if (isAuthView) {
     if (subtitleEl) {
       subtitleEl.textContent = isLevel3Unlocked()
-        ? 'Kakṣānāyakaḥ · Manage & verify Upasthitiḥ'
+        ? 'Kakṣānāyakaḥ · Manage & verify Upasthiti'
         : 'Nāyakaḥ · Create & verify batch roll-call';
     }
     renderAuthoritySessionsList();
@@ -550,7 +550,7 @@ export function initAttendanceModule() {
     event.preventDefault();
     if (!supabase || !appState.profile || !isLevel2Unlocked()) return;
     if (Boolean(appState.appConfig?.attendance_locked_by_cr) && !isLevel3Unlocked()) {
-      showToast('Upasthitiḥ is currently locked by CR.', 'error');
+      showToast('Upasthiti is currently locked by CR.', 'error');
       return;
     }
     if (!hasAuthorityFlag('can_attendance')) {
@@ -626,7 +626,7 @@ export function initAttendanceModule() {
 
   document.getElementById('btn-att-finalize')?.addEventListener('click', async () => {
     if (!activeRollCallSessionId || !supabase) return;
-    if (!window.confirm('Finalize this Upasthitiḥ sheet? Nāyakāḥ will no longer be able to edit it.')) return;
+    if (!window.confirm('Finalize this Upasthiti sheet? Nāyakāḥ will no longer be able to edit it.')) return;
     setLoading(true);
     try {
       const { error } = await supabase
