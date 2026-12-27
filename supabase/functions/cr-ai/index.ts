@@ -3,7 +3,7 @@
 // ============================================================================
 // Secrets (Edge Functions -> Secrets):
 //   GEMINI_API_KEY  (required)
-//   GEMINI_MODEL    (optional override; defaults to 'gemini-helium')
+//   GEMINI_MODEL    (optional override; defaults to 'gemini-3.5-flash-lite')
 //   ALLOWED_ORIGIN  (optional comma-separated origins; defaults to '*' for testing)
 //
 // STRICT ALLOWLIST ONLY:
@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? '';
   const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
   const geminiApiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-  const geminiModel = Deno.env.get('GEMINI_MODEL')?.trim() || 'gemini-helium';
+  const geminiModel = Deno.env.get('GEMINI_MODEL')?.trim() || 'gemini-3.5-flash-lite';
 
   if (!supabaseUrl || !serviceRoleKey) {
     console.error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY.');
@@ -134,8 +134,9 @@ Deno.serve(async (req) => {
   const nowMs = Date.now();
 
   const canSeeVisibility = (vis: unknown) => {
-    const v = String(vis ?? 'public');
     if (isCr) return true;
+    if (vis === null || vis === undefined) return false;
+    const v = String(vis);
     if (v === 'nayakas_only') return isNayaka;
     return v === 'public';
   };
