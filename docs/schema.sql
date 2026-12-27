@@ -80,16 +80,37 @@ ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS deadline_at TIMESTAMPTZ;
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS is_archived BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE public.posts ADD COLUMN IF NOT EXISTS semester_label VARCHAR(40) NOT NULL DEFAULT 'SY-Sem4';
 
--- 1.4 Reels (Unlisted YouTube Shorts Academic Clips)
+-- 1.4 Reels (Unlisted YouTube Shorts Academic Clips & Club Poster Ads)
 CREATE TABLE IF NOT EXISTS public.reels (
   id SERIAL PRIMARY KEY,
   author_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   title VARCHAR(160) NOT NULL
     CONSTRAINT chk_reel_title_nonempty CHECK (LENGTH(TRIM(title)) >= 2),
   subject_tag VARCHAR(60) NOT NULL DEFAULT 'General',
-  youtube_id VARCHAR(32) NOT NULL
-    CONSTRAINT chk_youtube_id_valid CHECK (youtube_id ~ '^[A-Za-z0-9_-]{6,20}$'),
-  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  youtube_id VARCHAR(32)
+    CONSTRAINT chk_youtube_id_valid CHECK (youtube_id IS NULL OR youtube_id ~ '^[A-Za-z0-9_-]{11}$'),
+  item_type TEXT DEFAULT 'reel',
+  image_url TEXT,
+  description TEXT,
+  whatsapp_url TEXT,
+  external_url TEXT,
+  cta_label TEXT,
+  semester TEXT DEFAULT 'SY-Sem4',
+  is_archived BOOLEAN DEFAULT FALSE,
+  author_role_snapshot TEXT,
+  is_anonymous_office BOOLEAN DEFAULT FALSE,
+  custom_office_label TEXT,
+  is_manually_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  archived_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+  archived_by_name TEXT,
+  archived_at TIMESTAMPTZ,
+  visibility VARCHAR(20) NOT NULL DEFAULT 'public'
+    CONSTRAINT chk_reels_visibility CHECK (visibility IN ('public', 'nayakas_only', 'hidden')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CONSTRAINT chk_reels_has_media CHECK (
+    (youtube_id IS NOT NULL AND BTRIM(youtube_id) <> '')
+    OR (image_url IS NOT NULL AND BTRIM(image_url) <> '')
+  )
 );
 
 -- 1.5 Tasks (Inbox / Problem Box queries sent to CR, ACR, or BR)

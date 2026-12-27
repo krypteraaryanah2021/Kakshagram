@@ -547,14 +547,14 @@ async function handleReelCreateSubmit(event) {
   const subjectTag = document.getElementById('reel-subject-input').value.trim() || 'General';
   const description = document.getElementById('reel-desc-input').value.trim();
 
-  let youtubeId = 'AD';
+  let youtubeId = null;
   let youtubeUrl = null;
   let imageUrl = null;
   let ctaLinks = [];
 
   if (itemType === 'video') {
     const rawYt = document.getElementById('reel-yt-input').value.trim();
-    youtubeId = extractYouTubeId(rawYt);
+    youtubeId = extractYouTubeId(rawYt) || null;
     if (!youtubeId) {
       showToast('Enter a valid YouTube Shorts URL or 11-character Video ID.', 'error');
       return;
@@ -572,6 +572,9 @@ async function handleReelCreateSubmit(event) {
       }
       youtubeId = extracted;
       youtubeUrl = `https://www.youtube.com/shorts/${extracted}`;
+    } else {
+      youtubeId = null;
+      youtubeUrl = null;
     }
     if (!imageUrl && !youtubeUrl) {
       showToast('Upload a Club Poster Image OR enter an optional YouTube link.', 'error');
@@ -594,7 +597,7 @@ async function handleReelCreateSubmit(event) {
     const payload = {
       title,
       subject_tag: subjectTag,
-      youtube_id: youtubeId,
+      youtube_id: youtubeId || null,
       youtube_url: youtubeUrl,
       item_type: itemType,
       image_url: imageUrl,

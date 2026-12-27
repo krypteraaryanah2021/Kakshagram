@@ -2071,7 +2071,11 @@ export async function loadSavedReelsInto(containerEl) {
         ${reels
           .map((reel) => {
             const authorName = reel.profiles?.full_name || 'Authority';
-            const ytUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(reel.youtube_id)}`;
+            const hasYt = Boolean(reel.youtube_id && reel.youtube_id !== 'AD');
+            const targetUrl = hasYt
+              ? `https://www.youtube.com/watch?v=${encodeURIComponent(reel.youtube_id)}`
+              : resolvePosterImageUrl(reel.image_url) || sanitizeExternalUrl(reel.cta_links?.[0]?.url) || '#reels';
+            const linkLabel = hasYt ? 'Watch' : 'Open';
             return `
               <div class="result-link-card">
                 <div class="result-link-main">
@@ -2079,7 +2083,7 @@ export async function loadSavedReelsInto(containerEl) {
                   <div class="post-subline">#${escapeHtml(reel.subject_tag)} · ${escapeHtml(authorName)}</div>
                 </div>
                 <div class="result-link-actions">
-                  <a class="btn btn-primary btn-xs" href="${escapeHtml(ytUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Watch</a>
+                  <a class="btn btn-primary btn-xs" href="${escapeHtml(targetUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">${linkLabel}</a>
                   <button type="button" class="btn btn-secondary btn-xs" data-unsave-reel="${reel.id}">Remove</button>
                 </div>
               </div>
@@ -2724,7 +2728,7 @@ function shareReelToWhatsApp(reel) {
   if (!reel) return;
   const identity = getAuthorDisplayIdentity(reel.profiles, appState.appConfig);
   const link =
-    reel.item_type === 'ad'
+    reel.item_type === 'ad' || !reel.youtube_id || reel.youtube_id === 'AD'
       ? (reel.cta_links?.[0]?.url || sanitizeExternalUrl(reel.image_url) || window.location.href)
       : `https://youtube.com/shorts/${reel.youtube_id}`;
   const text = `*${reel.title}*\nBy ${identity.displayName} (${identity.roleBadge}) · #${reel.subject_tag}\n\n${reel.description || ''}\n\n${link}`.trim();
@@ -2874,7 +2878,7 @@ export async function loadReelsFeed() {
         const identity = getAuthorDisplayIdentity(reel.profiles, appState.appConfig);
         const editable = canManageItem(reel.author_id, null, 'can_reel');
         const isSavedReel = savedReelSet.has(reel.id);
-        const isAd = reel.item_type === 'ad' || reel.youtube_id === 'AD';
+        const isAd = reel.item_type === 'ad' || reel.youtube_id === 'AD' || !reel.youtube_id;
 
         const reelLikes = Array.isArray(likesMap[String(reel.id)]) ? likesMap[String(reel.id)] : [];
         const isLiked = reelLikes.includes(appState.profile?.id);
@@ -2897,14 +2901,20 @@ export async function loadReelsFeed() {
               referrerpolicy="no-referrer"
               onerror="if(!this.dataset.retried&&this.dataset.fallback){this.dataset.retried='1';this.src=this.dataset.fallback;}"
             />`
-          : `<iframe
+          : resolvedYtId
+            ? `<iframe
               class="reel-frame"
-              src="https://www.youtube.com/embed/${escapeHtml(resolvedYtId || reel.youtube_id)}?rel=0&playsinline=1"
+              src="https://www.youtube.com/embed/${escapeHtml(resolvedYtId)}?rel=0&playsinline=1"
               title="${escapeHtml(reel.title)}"
               loading="lazy"
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowfullscreen
-            ></iframe>`;
+            ></iframe>`
+            : `<div class="explore-tile-text-card" style="height:100%;width:100%;justify-content:center;padding:24px;text-align:center;">
+                <span class="explore-tile-subject">${escapeHtml(reel.subject_tag || 'POSTER')}</span>
+                <span class="explore-tile-title" style="font-size:18px;">${escapeHtml(reel.title || 'Reel')}</span>
+                <span class="muted-text" style="font-size:12px;margin-top:6px;">Media unavailable</span>
+              </div>`;
 
         const ctasHtml =
           ctaLinks.length

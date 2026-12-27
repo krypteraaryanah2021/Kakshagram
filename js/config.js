@@ -234,7 +234,7 @@ export function resolvePosterImageUrl(rawUrl) {
 
   const driveId = extractGoogleDriveFileId(trimmed);
   if (driveId) {
-    return `https://lh3.googleusercontent.com/d/${driveId}`;
+    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1600`;
   }
 
   return trimmed;
@@ -243,7 +243,7 @@ export function resolvePosterImageUrl(rawUrl) {
 export function resolvePosterFallbackUrl(rawUrl) {
   const driveId = extractGoogleDriveFileId(rawUrl);
   if (driveId) {
-    return `https://drive.google.com/thumbnail?id=${driveId}&sz=w1200`;
+    return `https://lh3.googleusercontent.com/d/${driveId}`;
   }
   return '';
 }
@@ -317,16 +317,17 @@ export function extractYouTubeId(input) {
   try {
     const parsed = new URL(raw);
     if (parsed.hostname.includes('youtu.be')) {
-      return parsed.pathname.replace('/', '').split('/')[0];
+      const shortId = parsed.pathname.replace(/^\//, '').split('/')[0];
+      if (/^[A-Za-z0-9_-]{11}$/.test(shortId)) return shortId;
     }
-    const shortsMatch = parsed.pathname.match(/\/shorts\/([A-Za-z0-9_-]{6,20})/);
+    const shortsMatch = parsed.pathname.match(/\/shorts\/([A-Za-z0-9_-]{11})(?:[/?#]|$)/);
     if (shortsMatch) return shortsMatch[1];
 
-    const embedMatch = parsed.pathname.match(/\/embed\/([A-Za-z0-9_-]{6,20})/);
+    const embedMatch = parsed.pathname.match(/\/embed\/([A-Za-z0-9_-]{11})(?:[/?#]|$)/);
     if (embedMatch) return embedMatch[1];
 
     const vParam = parsed.searchParams.get('v');
-    if (vParam && /^[A-Za-z0-9_-]{6,20}$/.test(vParam)) return vParam;
+    if (vParam && /^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
   } catch {
     return '';
   }
